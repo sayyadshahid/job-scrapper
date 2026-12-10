@@ -62,6 +62,7 @@ class ProfileSchema(BaseModel):
     portfolio: str = ""
     skills: str = ""
     bio: str = ""
+    latex_template: str = ""
 
 
 class ResumeParseRequest(BaseModel):
@@ -79,6 +80,10 @@ class ResumeParseResponse(BaseModel):
     portfolio: str = ""
     skills: str = ""
     bio: str = ""
+
+
+class ResumeParseFileResponse(ResumeParseResponse):
+    resume_text: str = ""
 
 class EmailDraftResponse(BaseModel):
     email_draft: str

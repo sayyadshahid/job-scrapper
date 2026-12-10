@@ -1,4 +1,5 @@
 import os
+import re
 import json
 from langchain_openai import ChatOpenAI
 from langchain_core.prompts import PromptTemplate
@@ -47,7 +48,7 @@ Return ONLY a valid JSON object with these exact keys (use empty string if not f
 - linkedin: LinkedIn profile URL
 - github: GitHub profile URL
 - portfolio: portfolio or personal website URL
-- skills: a comma-separated list of all skills mentioned
+- skills: a comprehensive comma-separated list of ALL keywords found anywhere in the resume. Include every programming language, framework, library, tool, database, cloud platform, technology, methodology, certification, domain/expertise area, and relevant soft skill. Do not summarize, deduplicate loosely, or omit any keyword.
 - bio: a brief 2-3 sentence professional summary extracted from the resume""",
         input_variables=["resume"]
     )
@@ -67,12 +68,78 @@ Return ONLY a valid JSON object with these exact keys (use empty string if not f
             "bio": result.get("bio", ""),
         }
     except Exception as e:
+        # Surface the failure so the UI can tell the user parsing did not work
+        # (e.g. an invalid/expired API key) instead of silently losing keywords.
         print(f"Error parsing resume: {e}")
-        return {
-            "full_name": "", "title": "", "location": "",
-            "email": "", "phone": "", "linkedin": "",
-            "github": "", "portfolio": "", "skills": "", "bio": ""
-        }
+        raise
+
+
+def _strip_code_fences(text: str) -> str:
+    """Remove markdown code fences an LLM may wrap around LaTeX."""
+    text = (text or "").strip()
+    text = re.sub(r"^```[a-zA-Z]*\s*", "", text)
+    text = re.sub(r"\s*```$", "", text)
+    return text.strip()
+
+
+def tailor_latex_resume(
+    latex_template: str,
+    job_title: str,
+    company: str,
+    job_description: str,
+    resume_text: str = "",
+) -> str:
+    """Rewrite the candidate's LaTeX resume to align with a specific job description.
+
+    The model edits only content (summary, skills, bullets) and must keep the
+    document compilable. It must not fabricate employers, dates or degrees.
+    """
+    llm = get_llm()
+    prompt = PromptTemplate(
+        template=r"""You are an expert resume editor and LaTeX specialist. Tailor the candidate's existing LaTeX resume to a specific job description so it matches more ATS keywords, while staying 100% truthful.
+
+STRICT RULES:
+1. Return ONLY the complete, compilable LaTeX document. No markdown fences, no commentary.
+2. Preserve the ENTIRE preamble exactly (documentclass, every \usepackage, \definecolor, \newcommand, \titleformat, \titlespacing, \setlist, geometry, etc.). Do NOT change fonts, margins, packages, or macros.
+3. Edit only the CONTENT: Summary, Technical Skills, Experience bullets, Projects bullets. Keep the same sections and entries. Do not invent employers, job titles, dates, degrees, certifications, metrics, or whole new projects.
+4. Rewrite the Summary to target the role "{job_title}" at "{company}", leading with the strongest JD-relevant skills that the candidate genuinely has.
+5. Reorder and expand the Technical Skills lines so JD-relevant technologies come first. You may add a synonym or closely related tool ONLY when clearly supported by the candidate's existing experience (e.g. JD says "REST APIs" and resume already has FastAPI/Django). Never invent a technology the candidate has no basis for.
+6. Rewrite existing experience/project bullets to naturally include the job description's important keywords, action verbs and terminology, preserving all original facts and metrics.
+7. Leave contact details, links and the certificate unchanged.
+8. Escape LaTeX special characters in any new text (\&, \%, \$, \#, \_, \textasciitilde{{}}, \textbackslash{{}}).
+9. Keep using \textbf{{}}, \textit{{}}, and \% exactly like the original. The output must compile with pdflatex.
+10. Keep the resume length the SAME as the original and make it fit on ONE page. Do NOT add new bullet points or sections; rephrase/replace existing lines concisely instead of lengthening them.
+
+JOB TITLE: {job_title}
+COMPANY: {company}
+
+JOB DESCRIPTION:
+{job_description}
+
+CANDIDATE RESUME (plain text, reference only):
+{resume_text}
+
+ORIGINAL LATEX RESUME:
+{latex_template}
+
+Return the complete tailored LaTeX document now:""",
+        input_variables=["job_title", "company", "job_description", "resume_text", "latex_template"],
+    )
+    chain = prompt | llm | StrOutputParser()
+    result = chain.invoke({
+        "job_title": job_title or "",
+        "company": company or "",
+        "job_description": job_description or "",
+        "resume_text": resume_text or "",
+        "latex_template": latex_template,
+    })
+
+    cleaned = _strip_code_fences(result)
+    start = cleaned.find("\\documentclass")
+    end = cleaned.rfind("\\end{document}")
+    if start != -1 and end != -1:
+        cleaned = cleaned[start:end + len("\\end{document}")]
+    return cleaned.strip()
 
 
 def generate_cold_email(job_desc: str, resume_text: str, contact_info: str) -> str:

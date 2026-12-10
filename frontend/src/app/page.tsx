@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Sidebar from "../components/Sidebar";
 import ProfileTab from "../components/ProfileTab";
 import HistoryTab from "../components/HistoryTab";
@@ -11,6 +11,16 @@ import PureScraperTab from "../components/PureScraperTab";
 export default function Home() {
   const [activeTab, setActiveTab] = useState("search");
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 1025px)");
+    const onChange = () => {
+      if (mq.matches) setIsSidebarOpen(false);
+    };
+    onChange();
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
   
   // Search state
   const [jobs, setJobs] = useState<any[]>([]);

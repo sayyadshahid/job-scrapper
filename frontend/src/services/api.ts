@@ -34,6 +34,15 @@ export const parseResume = async (resumeText: string) => {
   return res.data;
 };
 
+export const parseResumeFile = async (file: File) => {
+  const form = new FormData();
+  form.append('file', file);
+  const res = await api.post('/api/profile/parse-file', form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  });
+  return res.data;
+};
+
 export const scrapeJobs = async (payload: any) => {
   const res = await api.post('/api/jobs/scrape', payload);
   return res.data;
@@ -47,6 +56,37 @@ export const saveJobs = async (jobsToSave: any[], sessionName: string) => {
 export const fetchSavedJobs = async () => {
   const res = await api.get('/api/jobs');
   return res.data;
+};
+
+export const tailorResume = async (jobId: number) => {
+  try {
+    const res = await api.post(`/api/jobs/${jobId}/tailor-resume`, null, {
+      responseType: 'blob',
+    });
+    const disposition: string = res.headers['content-disposition'] || '';
+    const match = /filename="?([^";]+)"?/.exec(disposition);
+    return {
+      blob: res.data as Blob,
+      filename: match ? match[1] : 'tailored_resume.pdf',
+      atsScore: res.headers['x-ats-score'] ? Number(res.headers['x-ats-score']) : null,
+      atsMissing: (res.headers['x-ats-missing'] as string) || '',
+      compileError: (res.headers['x-compile-error'] as string) || '',
+    };
+  } catch (error: any) {
+    const data = error?.response?.data;
+    let detail = 'Failed to tailor resume';
+    if (data instanceof Blob) {
+      try {
+        const parsed = JSON.parse(await data.text());
+        detail = parsed.detail || detail;
+      } catch {
+        /* ignore */
+      }
+    } else if (data?.detail) {
+      detail = data.detail;
+    }
+    throw new Error(detail);
+  }
 };
 
 export const draftEmail = async (jobId: number) => {

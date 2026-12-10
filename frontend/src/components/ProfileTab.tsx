@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
-import { fetchProfile, saveProfile as saveProfileApi, parseResume } from "../services/api";
+import { fetchProfile, saveProfile as saveProfileApi, parseResumeFile } from "../services/api";
+import { DEFAULT_LATEX_TEMPLATE } from "../lib/defaultResume";
 
 interface ProfileData {
   resume_text: string;
@@ -13,6 +14,7 @@ interface ProfileData {
   portfolio: string;
   skills: string;
   bio: string;
+  latex_template: string;
 }
 
 const emptyProfile: ProfileData = {
@@ -27,6 +29,7 @@ const emptyProfile: ProfileData = {
   portfolio: "",
   skills: "",
   bio: "",
+  latex_template: "",
 };
 
 export default function ProfileTab() {
@@ -34,8 +37,10 @@ export default function ProfileTab() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [parsing, setParsing] = useState(false);
+  const [parseError, setParseError] = useState<string | null>(null);
   const [saveStatus, setSaveStatus] = useState<"idle" | "saved" | "error">("idle");
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const texInputRef = useRef<HTMLInputElement>(null);
   const [fileName, setFileName] = useState<string | null>(null);
 
   useEffect(() => {
@@ -43,7 +48,8 @@ export default function ProfileTab() {
     fetchProfile()
       .then((data) => {
         const hasData = data.resume_text || data.full_name;
-        setProfile({ ...emptyProfile, ...data });
+        const latex = data.latex_template || DEFAULT_LATEX_TEMPLATE;
+        setProfile({ ...emptyProfile, ...data, latex_template: latex });
         if (hasData && data.resume_text) {
           setFileName("Saved resume");
         }
@@ -52,18 +58,32 @@ export default function ProfileTab() {
       .finally(() => setLoading(false));
   }, []);
 
+  // Keep a local copy of the parsed profile so the Search sidebar can auto-fill
+  // immediately after an upload, even before the user saves to the server.
+  useEffect(() => {
+    if (loading) return;
+    try {
+      if (profile.resume_text) {
+        window.localStorage.setItem("jobscraper_profile", JSON.stringify(profile));
+      } else {
+        window.localStorage.removeItem("jobscraper_profile");
+      }
+    } catch {
+      // Ignore storage errors (private mode, quota, etc.)
+    }
+  }, [profile, loading]);
+
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setFileName(file.name);
     setParsing(true);
+    setParseError(null);
     try {
-      const text = await file.text();
-      setProfile((prev) => ({ ...prev, resume_text: text }));
-      const parsed = await parseResume(text);
+      const parsed = await parseResumeFile(file);
       setProfile((prev) => ({
         ...prev,
-        resume_text: text,
+        resume_text: parsed.resume_text || "",
         full_name: parsed.full_name || "",
         title: parsed.title || "",
         location: parsed.location || "",
@@ -75,10 +95,27 @@ export default function ProfileTab() {
         skills: parsed.skills || "",
         bio: parsed.bio || "",
       }));
-    } catch (err) {
+    } catch (err: any) {
       console.error(err);
+      const message =
+        err?.response?.data?.detail ||
+        (err instanceof Error
+          ? err.message
+          : "Failed to parse resume. Check the backend/API key and try again.");
+      setParseError(message);
     } finally {
       setParsing(false);
+    }
+  };
+
+  const handleLatexUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      setProfile((prev) => ({ ...prev, latex_template: text }));
+    } catch (err) {
+      console.error(err);
     }
   };
 
@@ -99,6 +136,21 @@ export default function ProfileTab() {
   const skillsArray = profile.skills
     ? profile.skills.split(",").map((s) => s.trim()).filter(Boolean)
     : [];
+
+  const updateSkills = (skills: string[]) => {
+    setProfile((prev) => ({ ...prev, skills: skills.join(", ") }));
+  };
+
+  const removeSkill = (index: number) => {
+    updateSkills(skillsArray.filter((_, i) => i !== index));
+  };
+
+  const clearSkills = () => {
+    if (skillsArray.length === 0) return;
+    if (window.confirm("Remove all skills and keywords from your profile?")) {
+      updateSkills([]);
+    }
+  };
 
   const saveButtonLabel = () => {
     if (saving) return "Saving...";
@@ -182,13 +234,13 @@ export default function ProfileTab() {
                 {fileName ? `File: ${fileName}` : "Click to select a resume file"}
               </p>
               <p style={{ fontSize: "0.75rem", color: "var(--foreground-muted)", margin: "0.25rem 0 0 0" }}>
-                Supports .txt and .rtf files
+                Supports PDF, DOCX, TXT and RTF files
               </p>
               <input
                 type="file"
                 ref={fileInputRef}
                 onChange={handleFileUpload}
-                accept=".txt,.rtf"
+                accept=".pdf,.docx,.txt,.rtf"
                 style={{ display: "none" }}
               />
             </div>
@@ -200,6 +252,13 @@ export default function ProfileTab() {
                   <p style={{ margin: 0, fontSize: "0.9rem", fontWeight: 600, color: "var(--foreground)" }}>Parsing resume with AI...</p>
                   <p style={{ margin: "0.15rem 0 0", fontSize: "0.8rem", color: "var(--foreground-muted)" }}>Extracting name, skills, contact, and more</p>
                 </div>
+              </div>
+            )}
+
+            {parseError && !parsing && (
+              <div style={{ padding: "0.85rem 1rem", background: "var(--danger-light, rgba(239,68,68,0.1))", borderRadius: "var(--radius-md)", border: "1px solid var(--danger, #ef4444)" }}>
+                <p style={{ margin: 0, fontSize: "0.85rem", fontWeight: 600, color: "var(--danger, #ef4444)" }}>Could not extract keywords</p>
+                <p style={{ margin: "0.2rem 0 0", fontSize: "0.78rem", color: "var(--foreground-muted)", wordBreak: "break-word" }}>{parseError}</p>
               </div>
             )}
 
@@ -228,6 +287,76 @@ export default function ProfileTab() {
                 "Save Profile & Update Engine"
               )}
             </button>
+          </div>
+
+          {/* LaTeX Resume Template */}
+          <div className="profile-card" style={{ display: "flex", flexDirection: "column", gap: "0.85rem" }}>
+            <div className="profile-card-header" style={{ margin: 0 }}>
+              <div>
+                <h3 className="profile-card-title">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: "var(--primary)" }}>
+                    <polyline points="16 18 22 12 16 6" />
+                    <polyline points="8 6 2 12 8 18" />
+                  </svg>
+                  LaTeX Resume Template
+                </h3>
+                <p className="profile-card-subtitle">
+                  Used by &quot;Tailor Resume&quot; on saved jobs. JD keywords are injected into this template.
+                </p>
+              </div>
+            </div>
+
+            <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className="btn-secondary"
+                style={{ width: "auto", padding: "0.45rem 0.85rem" }}
+                onClick={() => texInputRef.current?.click()}
+              >
+                Upload .tex
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                style={{ width: "auto", padding: "0.45rem 0.85rem" }}
+                onClick={() => setProfile((prev) => ({ ...prev, latex_template: DEFAULT_LATEX_TEMPLATE }))}
+              >
+                Load default template
+              </button>
+              <span style={{ fontSize: "0.75rem", color: "var(--foreground-muted)" }}>
+                {profile.latex_template.length} chars
+              </span>
+              <input
+                type="file"
+                ref={texInputRef}
+                onChange={handleLatexUpload}
+                accept=".tex,.txt"
+                style={{ display: "none" }}
+              />
+            </div>
+
+            <textarea
+              value={profile.latex_template}
+              onChange={(e) => setProfile((prev) => ({ ...prev, latex_template: e.target.value }))}
+              placeholder="Paste your LaTeX resume code here..."
+              spellCheck={false}
+              style={{
+                width: "100%",
+                minHeight: "240px",
+                fontFamily: "monospace",
+                fontSize: "0.75rem",
+                lineHeight: 1.5,
+                padding: "0.75rem",
+                background: "var(--background)",
+                color: "var(--foreground)",
+                border: "1px solid var(--border)",
+                borderRadius: "var(--radius-md)",
+                resize: "vertical",
+              }}
+            />
+            <p style={{ margin: 0, fontSize: "0.75rem", color: "var(--foreground-muted)" }}>
+              Click <strong>Save Profile &amp; Update Engine</strong> to store the template before tailoring.
+            </p>
           </div>
 
           {/* Resume Preview (collapsible) */}
@@ -325,13 +454,44 @@ export default function ProfileTab() {
 
                 {skillsArray.length > 0 && (
                   <div>
-                    <p style={{ fontSize: "0.8rem", color: "var(--foreground-muted)", fontWeight: 600, textTransform: "uppercase", marginBottom: "0.4rem" }}>
-                      Skills ({skillsArray.length})
-                    </p>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "0.4rem" }}>
+                      <p style={{ fontSize: "0.8rem", color: "var(--foreground-muted)", fontWeight: 600, textTransform: "uppercase", margin: 0 }}>
+                        Skills &amp; Keywords ({skillsArray.length})
+                      </p>
+                      <button
+                        type="button"
+                        onClick={clearSkills}
+                        style={{ background: "transparent", border: "none", color: "var(--danger)", fontSize: "0.75rem", fontWeight: 600, cursor: "pointer", padding: 0 }}
+                      >
+                        Clear all
+                      </button>
+                    </div>
                     <div style={{ display: "flex", flexWrap: "wrap", gap: "0.4rem" }}>
-                      {skillsArray.map((skill) => (
-                        <span key={skill} className="badge badge-primary" style={{ borderRadius: "4px", padding: "0.25rem 0.55rem", fontSize: "0.75rem" }}>
+                      {skillsArray.map((skill, index) => (
+                        <span
+                          key={`${skill}-${index}`}
+                          className="badge badge-primary"
+                          style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem", borderRadius: "4px", padding: "0.25rem 0.35rem 0.25rem 0.55rem", fontSize: "0.75rem" }}
+                        >
                           {skill}
+                          <button
+                            type="button"
+                            onClick={() => removeSkill(index)}
+                            aria-label={`Remove ${skill}`}
+                            title={`Remove ${skill}`}
+                            style={{
+                              background: "transparent",
+                              border: "none",
+                              color: "inherit",
+                              cursor: "pointer",
+                              padding: 0,
+                              lineHeight: 1,
+                              fontSize: "0.85rem",
+                              opacity: 0.75,
+                            }}
+                          >
+                            ×
+                          </button>
                         </span>
                       ))}
                     </div>

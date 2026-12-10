@@ -37,4 +37,5 @@ class UserProfile(Base):
     portfolio = Column(String, nullable=True)
     skills = Column(Text, nullable=True)
     bio = Column(Text, nullable=True)
+    latex_template = Column(Text, nullable=True)
     updated_at = Column(DateTime(timezone=True), server_default=func.now())

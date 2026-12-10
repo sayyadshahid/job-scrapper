@@ -24,6 +24,7 @@ with engine.begin() as conn:
     conn.execute(text("ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS portfolio VARCHAR;"))
     conn.execute(text("ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS skills TEXT;"))
     conn.execute(text("ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS bio TEXT;"))
+    conn.execute(text("ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS latex_template TEXT;"))
     conn.execute(text("ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW();"))
 
 app = FastAPI(title="Job Scraper API")
@@ -34,6 +35,12 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=[
+        "Content-Disposition",
+        "X-ATS-Score",
+        "X-ATS-Missing",
+        "X-Compile-Error",
+    ],
 )
 
 app.include_router(router)

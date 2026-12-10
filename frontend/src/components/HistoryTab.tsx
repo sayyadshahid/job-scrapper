@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { fetchSavedJobs, draftEmail } from "../services/api";
+import { fetchSavedJobs, draftEmail, tailorResume } from "../services/api";
 import { exportJobsToFormat } from "../utils/export";
 
 export default function HistoryTab() {
@@ -8,6 +8,8 @@ export default function HistoryTab() {
   const [expandedSession, setExpandedSession] = useState<string | null>(null);
   const [draftingId, setDraftingId] = useState<number | null>(null);
   const [drafts, setDrafts] = useState<Record<number, string>>({});
+  const [tailoringId, setTailoringId] = useState<number | null>(null);
+  const [tailored, setTailored] = useState<Record<number, { score: number | null; missing: string; warning: string }>>({});
 
   const [searchTerm, setSearchTerm] = useState("");
   const [sourceFilter, setSourceFilter] = useState("All");
@@ -28,6 +30,29 @@ export default function HistoryTab() {
       alert(`Error: ${e.message}`);
     } finally {
       setDraftingId(null);
+    }
+  };
+
+  const handleTailorResume = async (jobId: number) => {
+    setTailoringId(jobId);
+    try {
+      const result = await tailorResume(jobId);
+      const url = URL.createObjectURL(result.blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = result.filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      setTailored(prev => ({
+        ...prev,
+        [jobId]: { score: result.atsScore, missing: result.atsMissing, warning: result.compileError },
+      }));
+    } catch (e: any) {
+      alert(`Error: ${e.message}`);
+    } finally {
+      setTailoringId(null);
     }
   };
 
@@ -215,6 +240,22 @@ export default function HistoryTab() {
                                     {job.missing_keywords}
                                   </div>
                                 )}
+                                {tailored[job.id] && (
+                                  <div className="missing-keywords-box" style={{ marginTop: '0.5rem', borderColor: 'var(--success)' }}>
+                                    <strong style={{ display: 'block', marginBottom: '0.25rem' }}>Tailored Resume</strong>
+                                    {tailored[job.id].score !== null && (
+                                      <div>New ATS Score: <strong>{tailored[job.id].score}%</strong></div>
+                                    )}
+                                    {tailored[job.id].missing && (
+                                      <div style={{ marginTop: '0.2rem' }}>Still missing: {tailored[job.id].missing}</div>
+                                    )}
+                                    {tailored[job.id].warning && (
+                                      <div style={{ marginTop: '0.2rem', color: 'var(--warning)' }}>
+                                        PDF compile failed — downloaded .tex instead.
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
                               </td>
                               <td>
                                 {(job.contact_email || job.contact_phone || job.contact_website) ? (
@@ -261,6 +302,14 @@ export default function HistoryTab() {
                                     className="btn-purple"
                                   >
                                     {draftingId === job.id ? "Drafting..." : "Draft Email"}
+                                  </button>
+                                  <button
+                                    onClick={() => handleTailorResume(job.id)}
+                                    disabled={tailoringId === job.id}
+                                    className="btn-primary"
+                                    title="Edit your LaTeX resume for this JD and download it"
+                                  >
+                                    {tailoringId === job.id ? "Tailoring..." : "Tailor & Download"}
                                   </button>
                                 </div>
                               </td>

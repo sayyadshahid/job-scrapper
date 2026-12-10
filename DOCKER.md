@@ -19,7 +19,7 @@ graph TD
 | :--- | :--- | :--- | :--- |
 | **db** | PostgreSQL 15 | `5433:5432` | Stores scraped job data. |
 | **backend** | FastAPI (Python 3.12) | `8001:8000` | Exposes REST APIs, runs scraper, and queries database. |
-| **frontend** | Next.js (Node 22) | `3000:3000` | Main user interface. |
+| **frontend** | Next.js (Node 22) | `3000: ` | Main user interface. |
 
 ---
 

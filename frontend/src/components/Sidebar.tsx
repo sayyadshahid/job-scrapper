@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { fetchProfile } from "../services/api";
 
 interface SidebarProps {
   activeTab: string;
@@ -25,6 +26,40 @@ export default function Sidebar({ activeTab, setActiveTab, onSearch, loading, is
   const [companySize, setCompanySize] = useState("Any");
   const [clearance, setClearance] = useState("None");
   const [easyApply, setEasyApply] = useState(false);
+  const [autoFillState, setAutoFillState] = useState<"idle" | "loading" | "success" | "empty" | "error">("idle");
+
+  const handleAutoFill = async () => {
+    setAutoFillState("loading");
+    try {
+      // Prefer the freshly parsed resume cached by the Profile tab so auto-fill
+      // works immediately after an upload, even before a manual save.
+      let data: any = null;
+      try {
+        const cached = window.localStorage.getItem("jobscraper_profile");
+        if (cached) data = JSON.parse(cached);
+      } catch {
+        data = null;
+      }
+
+      // Fall back to the saved profile on the server.
+      if (!data || (!data.skills && !data.title && !data.location)) {
+        data = await fetchProfile();
+      }
+
+      if (!data || (!data.skills && !data.title && !data.location)) {
+        setAutoFillState("empty");
+        return;
+      }
+
+      if (data.title) setRole(data.title);
+      if (data.location) setLocation(data.location);
+      if (data.skills) setSkills(data.skills);
+      setAutoFillState("success");
+    } catch (err) {
+      console.error(err);
+      setAutoFillState("error");
+    }
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -55,9 +90,47 @@ export default function Sidebar({ activeTab, setActiveTab, onSearch, loading, is
             <input type="text" value={location} onChange={(e) => setLocation(e.target.value)} required placeholder="e.g. San Francisco, CA" />
           </div>
           <div className="form-group">
-            <label>Skills</label>
+            <label>Skills / Keywords</label>
             <input type="text" value={skills} onChange={(e) => setSkills(e.target.value)} placeholder="e.g. React, TypeScript" />
           </div>
+
+          <div style={{ display: "flex", flexDirection: "column", gap: "0.35rem" }}>
+            <button
+              type="button"
+              onClick={handleAutoFill}
+              disabled={autoFillState === "loading"}
+              className="btn-secondary"
+              style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "center", gap: "0.5rem" }}
+            >
+              {autoFillState === "loading" ? (
+                <span className="spinner" />
+              ) : (
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                  <polyline points="14 2 14 8 20 8" />
+                  <line x1="16" y1="13" x2="8" y2="13" />
+                  <line x1="16" y1="17" x2="8" y2="17" />
+                </svg>
+              )}
+              {autoFillState === "loading" ? "Reading resume..." : "Auto-fill from Resume"}
+            </button>
+            {autoFillState === "success" && (
+              <p style={{ margin: 0, fontSize: "0.75rem", color: "var(--success)" }}>
+                Filled role, location and keywords from your resume.
+              </p>
+            )}
+            {autoFillState === "empty" && (
+              <p style={{ margin: 0, fontSize: "0.75rem", color: "var(--foreground-muted)" }}>
+                No resume found. Upload &amp; save one in the Profile tab first.
+              </p>
+            )}
+            {autoFillState === "error" && (
+              <p style={{ margin: 0, fontSize: "0.75rem", color: "var(--danger)" }}>
+                Could not load your profile. Please try again.
+              </p>
+            )}
+          </div>
+
           <div className="form-group">
             <label>Target Site</label>
             <select value={targetSite} onChange={(e) => setTargetSite(e.target.value)}>

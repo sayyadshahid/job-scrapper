@@ -108,67 +108,69 @@ export default function Home() {
   return (
     <div className="app-shell">
       <header className="navbar">
-        <div className="navbar-left">
-          <span className="brand-logo" aria-hidden="true">
-            <Briefcase size={17} strokeWidth={2.2} />
-          </span>
-          <span className="brand-name">Job Scraper Pro</span>
-          <span className="version-pill">v2.4</span>
-        </div>
-
-        <nav className="navbar-center" role="tablist" aria-label="Main navigation">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "search"}
-            className={`nav-tab ${activeTab === "search" ? "active" : ""}`}
-            onClick={() => setActiveTab("search")}
-          >
-            <Search size={14} />
-            Search
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "history"}
-            className={`nav-tab ${activeTab === "history" ? "active" : ""}`}
-            onClick={() => setActiveTab("history")}
-          >
-            <History size={14} />
-            History
-            <span className="nav-count">{savedCount}</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "profile"}
-            className={`nav-tab ${activeTab === "profile" ? "active" : ""}`}
-            onClick={() => setActiveTab("profile")}
-          >
-            <User size={14} />
-            Profile
-          </button>
-        </nav>
-
-        <div className="navbar-right">
-          <button
-            type="button"
-            className={`pure-pill ${activeTab === "pure-scraper" ? "active" : ""}`}
-            onClick={() => setActiveTab("pure-scraper")}
-            aria-pressed={activeTab === "pure-scraper"}
-            title="Open the keyword-based scraper"
-          >
-            <Zap size={13} />
-            Pure Scraper
-          </button>
-
-          <span className="nav-divider" aria-hidden="true" />
-
-          <div className="nav-user">
-            <span className="avatar" aria-hidden="true">
-              {initials}
+        <div className="navbar-inner">
+          <div className="navbar-left">
+            <span className="brand-logo" aria-hidden="true">
+              <Briefcase size={17} strokeWidth={2.2} />
             </span>
-            <span className="nav-username">{profileName || "Your profile"}</span>
+            <span className="brand-name">Job Scraper Pro</span>
+            <span className="version-pill">v2.4</span>
+          </div>
+
+          <nav className="navbar-center" role="tablist" aria-label="Main navigation">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "search"}
+              className={`nav-tab ${activeTab === "search" ? "active" : ""}`}
+              onClick={() => setActiveTab("search")}
+            >
+              <Search size={14} />
+              Search
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "history"}
+              className={`nav-tab ${activeTab === "history" ? "active" : ""}`}
+              onClick={() => setActiveTab("history")}
+            >
+              <History size={14} />
+              History
+              <span className="nav-count">{savedCount}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "profile"}
+              className={`nav-tab ${activeTab === "profile" ? "active" : ""}`}
+              onClick={() => setActiveTab("profile")}
+            >
+              <User size={14} />
+              Profile
+            </button>
+          </nav>
+
+          <div className="navbar-right">
+            <button
+              type="button"
+              className={`pure-pill ${activeTab === "pure-scraper" ? "active" : ""}`}
+              onClick={() => setActiveTab("pure-scraper")}
+              aria-pressed={activeTab === "pure-scraper"}
+              title="Open the keyword-based scraper"
+            >
+              <Zap size={13} />
+              Pure Scraper
+            </button>
+
+            <span className="nav-divider" aria-hidden="true" />
+
+            <div className="nav-user">
+              <span className="avatar" aria-hidden="true">
+                {initials}
+              </span>
+              <span className="nav-username">{profileName || "Your profile"}</span>
+            </div>
           </div>
         </div>
       </header>
@@ -189,9 +191,10 @@ export default function Home() {
             sessionContext={sessionContext}
           />
         </div>
+      ) : activeTab === "history" ? (
+        <HistoryTab onCountChange={refreshSavedCount} />
       ) : (
         <div className="workspace single">
-          {activeTab === "history" && <HistoryTab onCountChange={refreshSavedCount} />}
           {activeTab === "profile" && <ProfileTab onSaved={refreshProfileName} />}
           {activeTab === "pure-scraper" && <PureScraperTab />}
         </div>

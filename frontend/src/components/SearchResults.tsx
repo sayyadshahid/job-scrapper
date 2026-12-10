@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { saveJobs } from "../services/api";
 import { exportJobsToFormat } from "../utils/export";
+import { locationWithWorkModel, relativeDays, siteLabel } from "../utils/jobs";
 
 interface SessionContext {
   role?: string;
@@ -31,56 +32,6 @@ interface SearchResultsProps {
   onSaved?: () => void;
   sessionContext: SessionContext;
 }
-
-const SITE_LABELS: Record<string, string> = {
-  all: "All platforms",
-  linkedin: "LinkedIn",
-  indeed: "Indeed",
-  glassdoor: "Glassdoor",
-  wellfound: "Wellfound",
-  foundit: "FoundIt",
-  naukri: "Naukri",
-  unstop: "Unstop",
-  workindia: "WorkIndia",
-  internshala: "Internshala",
-  shine: "Shine",
-  timesjobs: "TimesJobs",
-  remotive: "Remotive",
-  arbeitnow: "Arbeitnow",
-  jobicy: "Jobicy",
-};
-
-const siteLabel = (value?: string) => {
-  if (!value) return "";
-  return SITE_LABELS[value.toLowerCase()] || value;
-};
-
-const relativeDays = (text?: string) => {
-  if (!text) return 9999;
-  const t = text.toLowerCase();
-  if (
-    t.includes("just") ||
-    t.includes("now") ||
-    t.includes("minute") ||
-    t.includes("hour") ||
-    t.includes("today")
-  ) {
-    return 0;
-  }
-  const match = t.match(/(\d+)\s*(day|week|month|year)/);
-  if (!match) return 9999;
-  const value = Number(match[1]);
-  const unit = match[2];
-  const factor = unit === "day" ? 1 : unit === "week" ? 7 : unit === "month" ? 30 : 365;
-  return value * factor;
-};
-
-const detectWorkModel = (job: any) => {
-  const haystack = `${job.location || ""} ${job.title || ""}`.toLowerCase();
-  if (haystack.includes("remote") || haystack.includes("wfh")) return "Remote";
-  if (haystack.includes("hybrid")) return "Hybrid";
-  return "";
-};
 
 const getTags = (job: any): string[] => {
   const raw = Array.isArray(job.tags)
@@ -427,12 +378,7 @@ export default function SearchResults({
         <div className="results-stack">
           {sortedJobs.map(({ job, originalIndex }) => {
             const tags = getTags(job);
-            const workModel = detectWorkModel(job);
-            const locationText = job.location
-              ? workModel && !job.location.toLowerCase().includes(workModel.toLowerCase())
-                ? `${job.location} (${workModel})`
-                : job.location
-              : workModel || "";
+            const locationText = locationWithWorkModel(job);
 
             return (
               <article key={originalIndex} className="job-card">

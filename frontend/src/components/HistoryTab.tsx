@@ -295,9 +295,9 @@ export default function HistoryTab({
 
   return (
     <div className="history-page">
-      <header className="history-header">
-        <div className="history-header-text">
-          <div className="history-title-row">
+      <header className="page-header">
+        <div className="page-header-text">
+          <div className="page-title-row">
             <h2 className="results-title">Saved Jobs History</h2>
             <span className="matched-pill">
               {loading ? "Loading" : `${filteredJobs.length} visible`}
@@ -309,7 +309,7 @@ export default function HistoryTab({
           </p>
         </div>
 
-        <div className="history-header-actions">
+        <div className="page-header-actions">
           <button
             type="button"
             className="btn-secondary btn-icon"

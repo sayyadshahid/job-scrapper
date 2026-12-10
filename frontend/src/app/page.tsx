@@ -193,10 +193,11 @@ export default function Home() {
         </div>
       ) : activeTab === "history" ? (
         <HistoryTab onCountChange={refreshSavedCount} />
+      ) : activeTab === "profile" ? (
+        <ProfileTab onSaved={refreshProfileName} />
       ) : (
         <div className="workspace single">
-          {activeTab === "profile" && <ProfileTab onSaved={refreshProfileName} />}
-          {activeTab === "pure-scraper" && <PureScraperTab />}
+          <PureScraperTab />
         </div>
       )}
     </div>

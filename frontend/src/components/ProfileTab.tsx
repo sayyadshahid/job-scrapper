@@ -1,4 +1,20 @@
+"use client";
+
 import { useState, useEffect, useRef } from "react";
+import {
+  AlertTriangle,
+  BarChart3,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  Circle,
+  Code2,
+  FileText,
+  RotateCw,
+  Save,
+  Sparkles,
+  Upload,
+} from "lucide-react";
 import { fetchProfile, saveProfile as saveProfileApi, parseResumeFile } from "../services/api";
 import { DEFAULT_LATEX_TEMPLATE } from "../lib/defaultResume";
 
@@ -32,6 +48,8 @@ const emptyProfile: ProfileData = {
   latex_template: "",
 };
 
+const SKILL_PREVIEW_COUNT = 19;
+
 export default function ProfileTab({ onSaved }: { onSaved?: () => void }) {
   const [profile, setProfile] = useState<ProfileData>(emptyProfile);
   const [loading, setLoading] = useState(true);
@@ -39,8 +57,13 @@ export default function ProfileTab({ onSaved }: { onSaved?: () => void }) {
   const [parsing, setParsing] = useState(false);
   const [parseError, setParseError] = useState<string | null>(null);
   const [saveStatus, setSaveStatus] = useState<"idle" | "saved" | "error">("idle");
+  const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null);
+  const [storedProfile, setStoredProfile] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [skillsExpanded, setSkillsExpanded] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const texInputRef = useRef<HTMLInputElement>(null);
+  const lastFileRef = useRef<File | null>(null);
   const [fileName, setFileName] = useState<string | null>(null);
 
   useEffect(() => {
@@ -50,6 +73,7 @@ export default function ProfileTab({ onSaved }: { onSaved?: () => void }) {
         const hasData = data.resume_text || data.full_name;
         const latex = data.latex_template || DEFAULT_LATEX_TEMPLATE;
         setProfile({ ...emptyProfile, ...data, latex_template: latex });
+        setStoredProfile(Boolean(hasData));
         if (hasData && data.resume_text) {
           setFileName("Saved resume");
         }
@@ -73,12 +97,12 @@ export default function ProfileTab({ onSaved }: { onSaved?: () => void }) {
     }
   }, [profile, loading]);
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const processFile = async (file: File) => {
+    lastFileRef.current = file;
     setFileName(file.name);
     setParsing(true);
     setParseError(null);
+    setSkillsExpanded(false);
     try {
       const parsed = await parseResumeFile(file);
       setProfile((prev) => ({
@@ -108,6 +132,16 @@ export default function ProfileTab({ onSaved }: { onSaved?: () => void }) {
     }
   };
 
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (file) void processFile(file);
+  };
+
+  const retryParse = () => {
+    if (lastFileRef.current) void processFile(lastFileRef.current);
+  };
+
   const handleLatexUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -125,8 +159,9 @@ export default function ProfileTab({ onSaved }: { onSaved?: () => void }) {
     try {
       await saveProfileApi(profile);
       setSaveStatus("saved");
+      setLastSyncedAt(new Date());
       onSaved?.();
-      setTimeout(() => setSaveStatus("idle"), 3000);
+      setTimeout(() => setSaveStatus("idle"), 3500);
     } catch {
       setSaveStatus("error");
     } finally {
@@ -153,41 +188,77 @@ export default function ProfileTab({ onSaved }: { onSaved?: () => void }) {
     }
   };
 
-  const saveButtonLabel = () => {
-    if (saving) return "Saving...";
-    if (saveStatus === "saved") return "Profile Saved!";
-    if (saveStatus === "error") return "Failed to Save";
-    return "Save Profile & Update Engine";
-  };
+  const contactRows: Array<[string, string]> = (
+    [
+      ["Email", profile.email],
+      ["Phone", profile.phone],
+      ["LinkedIn", profile.linkedin],
+      ["GitHub", profile.github],
+      ["Portfolio", profile.portfolio],
+    ] as Array<[string, string]>
+  ).filter(([, value]) => Boolean(value));
 
-  const saveButtonClass = () => {
-    if (saveStatus === "saved") return "btn-success";
-    if (saveStatus === "error") return "btn-secondary";
-    return "btn-primary";
-  };
+  const hasExtracted = Boolean(
+    profile.full_name ||
+      profile.title ||
+      profile.location ||
+      profile.email ||
+      profile.phone ||
+      profile.linkedin ||
+      profile.github ||
+      profile.portfolio ||
+      profile.skills ||
+      profile.bio
+  );
+
+  const saveDisabled = saving || parsing || !profile.resume_text;
+
+  const syncLabel = lastSyncedAt
+    ? `Last synced ${lastSyncedAt.toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+      })}`
+    : storedProfile
+      ? "Last synced earlier"
+      : "Not synced yet";
 
   if (loading) {
     return (
-      <div>
-        <div className="content-header" style={{ marginBottom: "2rem" }}>
-          <div className="skeleton skeleton-title" style={{ width: "300px" }} />
-          <div className="skeleton skeleton-text w-3-4" style={{ marginTop: "0.5rem" }} />
+      <div className="profile-page">
+        <div className="page-header">
+          <div className="page-header-text">
+            <div className="skeleton" style={{ width: 340, height: 26 }} />
+            <div
+              className="skeleton skeleton-text w-3-4"
+              style={{ maxWidth: 520, marginTop: 12 }}
+            />
+          </div>
+          <div className="skeleton skeleton-button" style={{ width: 240, height: 34 }} />
         </div>
         <div className="profile-container">
-          <div className="profile-card">
-            <div className="skeleton skeleton-title" style={{ width: "200px" }} />
-            <div className="skeleton skeleton-text w-full" style={{ height: "200px", marginTop: "1rem" }} />
-          </div>
-          <div style={{ display: "flex", flexDirection: "column", gap: "1.5rem" }}>
+          <div className="profile-column">
             <div className="profile-card">
-              <div className="skeleton skeleton-title" style={{ width: "180px" }} />
-              <div className="skeleton skeleton-text w-full" style={{ marginTop: "1rem", height: "6rem" }} />
+              <div className="skeleton skeleton-title" style={{ width: "45%" }} />
+              <div className="skeleton" style={{ height: 132, borderRadius: 8 }} />
+              <div className="skeleton skeleton-text w-1-2" style={{ margin: 0 }} />
             </div>
             <div className="profile-card">
-              <div className="skeleton skeleton-title" style={{ width: "160px" }} />
-              <div className="skeleton skeleton-badge" />
-              <div className="skeleton skeleton-badge" />
-              <div className="skeleton skeleton-badge" />
+              <div className="skeleton skeleton-title" style={{ width: "55%" }} />
+              <div className="skeleton" style={{ height: 320, borderRadius: 8 }} />
+            </div>
+          </div>
+          <div className="profile-column">
+            <div className="profile-card">
+              <div className="skeleton skeleton-title" style={{ width: "60%" }} />
+              <div className="skeleton" style={{ height: 8, borderRadius: 999 }} />
+              <div className="skeleton skeleton-text w-full" />
+              <div className="skeleton skeleton-text w-3-4" />
+            </div>
+            <div className="profile-card">
+              <div className="skeleton skeleton-title" style={{ width: "50%" }} />
+              <div className="skeleton skeleton-text w-3-4" />
+              <div className="skeleton skeleton-text w-1-2" />
+              <div className="skeleton skeleton-text w-full" />
             </div>
           </div>
         </div>
@@ -196,46 +267,118 @@ export default function ProfileTab({ onSaved }: { onSaved?: () => void }) {
   }
 
   return (
-    <div>
-      <div className="content-header" style={{ marginBottom: "2rem" }}>
-        <h2>Profile & Resume Intelligence</h2>
-        <p style={{ color: "var(--foreground-muted)", marginTop: "0.5rem" }}>
-          Upload your resume and our AI engine auto-extracts your profile details to calculate compatibility scores and draft personalized applications.
-        </p>
-      </div>
+    <div className="profile-page">
+      <header className="page-header">
+        <div className="page-header-text">
+          <div className="page-title-row">
+            <h2 className="results-title">Profile &amp; Resume Intelligence</h2>
+          </div>
+          <p className="results-sub profile-header-sub">
+            Upload your resume and our AI engine auto-extracts your profile
+            details to calculate compatibility scores and draft personalized
+            applications.
+          </p>
+        </div>
+
+        <div className="page-header-actions">
+          <button
+            type="button"
+            className="btn-primary btn-icon"
+            onClick={handleSave}
+            disabled={saveDisabled}
+            title="Save your profile and refresh the matching engine"
+          >
+            {saving ? <span className="spinner" /> : <Save size={14} />}
+            {saving ? "Saving..." : "Save Profile & Update Engine"}
+          </button>
+        </div>
+      </header>
+
+      {saveStatus === "saved" && (
+        <div className="success-banner" role="status">
+          <CheckCircle2 size={14} />
+          <span>Profile saved — the matching engine is up to date.</span>
+        </div>
+      )}
+
+      {saveStatus === "error" && (
+        <div className="inline-error" role="alert">
+          <AlertTriangle size={15} />
+          <div className="inline-error-body">
+            <strong>Could not save your profile</strong>
+            <span>Check the backend connection and try again.</span>
+          </div>
+          <button
+            type="button"
+            className="btn-secondary btn-sm"
+            onClick={handleSave}
+            disabled={saving}
+          >
+            <RotateCw size={12} />
+            Retry
+          </button>
+        </div>
+      )}
 
       <div className="profile-container">
-        {/* Left Column: Upload & Actions */}
-        <div style={{ display: "flex", flexDirection: "column", gap: "1.5rem" }}>
-          {/* Upload Card */}
-          <div className="profile-card" style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
-            <div className="profile-card-header" style={{ margin: 0 }}>
+        {/* Left column: resume upload, LaTeX template, resume text */}
+        <div className="profile-column">
+          <div className="profile-card">
+            <div className="profile-card-header">
               <div>
                 <h3 className="profile-card-title">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: "var(--primary)" }}>
-                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                    <polyline points="14 2 14 8 20 8" />
-                    <line x1="16" y1="13" x2="8" y2="13" />
-                    <line x1="16" y1="17" x2="8" y2="17" />
-                    <polyline points="10 9 9 9 8 9" />
-                  </svg>
+                  <FileText size={16} className="profile-title-icon" />
                   Resume Upload
                 </h3>
-                <p className="profile-card-subtitle">Upload your resume file — AI parses it automatically</p>
+                <p className="profile-card-subtitle">
+                  Upload your resume file — AI parses it automatically.
+                </p>
               </div>
             </div>
 
-            <div className="upload-zone" onClick={() => fileInputRef.current?.click()}>
-              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: "var(--primary)", marginBottom: "0.5rem" }}>
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                <polyline points="17 8 12 3 7 8" />
-                <line x1="12" y1="3" x2="12" y2="15" />
-              </svg>
-              <p style={{ fontSize: "0.9rem", color: "var(--foreground)", fontWeight: 500, margin: 0 }}>
-                {fileName ? `File: ${fileName}` : "Click to select a resume file"}
+            <div
+              className={`upload-zone ${dragging ? "dragging" : ""}`}
+              role="button"
+              tabIndex={0}
+              aria-busy={parsing}
+              aria-label="Upload resume"
+              onClick={() => fileInputRef.current?.click()}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  fileInputRef.current?.click();
+                }
+              }}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragging(true);
+              }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragging(false);
+                const file = e.dataTransfer.files?.[0];
+                if (file) void processFile(file);
+              }}
+            >
+              <span className="upload-icon-circle">
+                {parsing ? (
+                  <span className="spinner on-dark" />
+                ) : (
+                  <Upload size={20} />
+                )}
+              </span>
+              <p className="upload-zone-title">
+                {parsing
+                  ? "Parsing resume with AI..."
+                  : fileName
+                    ? fileName
+                    : "Drop your resume here or click to browse"}
               </p>
-              <p style={{ fontSize: "0.75rem", color: "var(--foreground-muted)", margin: "0.25rem 0 0 0" }}>
-                Supports PDF, DOCX, TXT and RTF files
+              <p className="upload-zone-hint">
+                {parsing
+                  ? "Extracting name, skills, contact, and more"
+                  : "Supports PDF, DOCX, TXT and RTF files"}
               </p>
               <input
                 type="file"
@@ -246,87 +389,75 @@ export default function ProfileTab({ onSaved }: { onSaved?: () => void }) {
               />
             </div>
 
-            {parsing && (
-              <div style={{ display: "flex", alignItems: "center", gap: "0.75rem", padding: "1rem", background: "var(--background)", borderRadius: "var(--radius-md)", border: "1px solid var(--border)" }}>
-                <span className="spinner" />
-                <div>
-                  <p style={{ margin: 0, fontSize: "0.9rem", fontWeight: 600, color: "var(--foreground)" }}>Parsing resume with AI...</p>
-                  <p style={{ margin: "0.15rem 0 0", fontSize: "0.8rem", color: "var(--foreground-muted)" }}>Extracting name, skills, contact, and more</p>
-                </div>
-              </div>
-            )}
-
             {parseError && !parsing && (
-              <div style={{ padding: "0.85rem 1rem", background: "var(--danger-light, rgba(239,68,68,0.1))", borderRadius: "var(--radius-md)", border: "1px solid var(--danger, #ef4444)" }}>
-                <p style={{ margin: 0, fontSize: "0.85rem", fontWeight: 600, color: "var(--danger, #ef4444)" }}>Could not extract keywords</p>
-                <p style={{ margin: "0.2rem 0 0", fontSize: "0.78rem", color: "var(--foreground-muted)", wordBreak: "break-word" }}>{parseError}</p>
+              <div className="inline-error" role="alert">
+                <AlertTriangle size={15} />
+                <div className="inline-error-body">
+                  <strong>Could not extract keywords</strong>
+                  <span>{parseError}</span>
+                </div>
+                <button
+                  type="button"
+                  className="btn-secondary btn-sm"
+                  onClick={retryParse}
+                  disabled={!lastFileRef.current}
+                >
+                  <RotateCw size={12} />
+                  Retry
+                </button>
               </div>
             )}
 
-            <button
-              onClick={handleSave}
-              disabled={saving || parsing || !profile.resume_text}
-              className={saveButtonClass()}
-              style={{ width: "100%" }}
-            >
-              {saving ? (
-                <>
-                  <span className="spinner" />
-                  Saving...
-                </>
-              ) : saveStatus === "saved" ? (
-                <>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
-                    <polyline points="22 4 12 14.01 9 11.01" />
-                  </svg>
-                  Profile Saved!
-                </>
-              ) : saveStatus === "error" ? (
-                "Failed - Try Again"
-              ) : (
-                "Save Profile & Update Engine"
-              )}
-            </button>
+            <div className="profile-card-footer">
+              <span className="sync-note">{syncLabel}</span>
+              <button
+                type="button"
+                className="btn-secondary btn-sm"
+                onClick={handleSave}
+                disabled={saveDisabled}
+              >
+                {saving ? <span className="spinner on-dark" /> : <Save size={13} />}
+                {saving ? "Saving..." : "Save"}
+              </button>
+            </div>
           </div>
 
-          {/* LaTeX Resume Template */}
-          <div className="profile-card" style={{ display: "flex", flexDirection: "column", gap: "0.85rem" }}>
-            <div className="profile-card-header" style={{ margin: 0 }}>
+          <div className="profile-card">
+            <div className="profile-card-header">
               <div>
                 <h3 className="profile-card-title">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: "var(--primary)" }}>
-                    <polyline points="16 18 22 12 16 6" />
-                    <polyline points="8 6 2 12 8 18" />
-                  </svg>
+                  <Code2 size={16} className="profile-title-icon" />
                   LaTeX Resume Template
                 </h3>
                 <p className="profile-card-subtitle">
-                  Used by &quot;Tailor Resume&quot; on saved jobs. JD keywords are injected into this template.
+                  Used by &quot;Tailor Resume&quot; on saved jobs.
                 </p>
               </div>
+              <span className="matched-pill">
+                {profile.latex_template.length} chars
+              </span>
             </div>
 
-            <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
+            <div className="latex-actions">
               <button
                 type="button"
-                className="btn-secondary"
-                style={{ width: "auto", padding: "0.45rem 0.85rem" }}
+                className="btn-secondary btn-sm"
                 onClick={() => texInputRef.current?.click()}
               >
                 Upload .tex
               </button>
               <button
                 type="button"
-                className="btn-secondary"
-                style={{ width: "auto", padding: "0.45rem 0.85rem" }}
-                onClick={() => setProfile((prev) => ({ ...prev, latex_template: DEFAULT_LATEX_TEMPLATE }))}
+                className="btn-secondary btn-sm"
+                onClick={() =>
+                  setProfile((prev) => ({
+                    ...prev,
+                    latex_template: DEFAULT_LATEX_TEMPLATE,
+                  }))
+                }
               >
-                Load default template
+                Load Default Template
               </button>
-              <span style={{ fontSize: "0.75rem", color: "var(--foreground-muted)" }}>
-                {profile.latex_template.length} chars
-              </span>
               <input
                 type="file"
                 ref={texInputRef}
@@ -337,177 +468,181 @@ export default function ProfileTab({ onSaved }: { onSaved?: () => void }) {
             </div>
 
             <textarea
+              className="latex-editor"
               value={profile.latex_template}
-              onChange={(e) => setProfile((prev) => ({ ...prev, latex_template: e.target.value }))}
+              onChange={(e) =>
+                setProfile((prev) => ({
+                  ...prev,
+                  latex_template: e.target.value,
+                }))
+              }
               placeholder="Paste your LaTeX resume code here..."
               spellCheck={false}
-              style={{
-                width: "100%",
-                minHeight: "240px",
-                fontFamily: "monospace",
-                fontSize: "0.75rem",
-                lineHeight: 1.5,
-                padding: "0.75rem",
-                background: "var(--background)",
-                color: "var(--foreground)",
-                border: "1px solid var(--border)",
-                borderRadius: "var(--radius-md)",
-                resize: "vertical",
-              }}
             />
-            <p style={{ margin: 0, fontSize: "0.75rem", color: "var(--foreground-muted)" }}>
-              Click <strong>Save Profile &amp; Update Engine</strong> to store the template before tailoring.
+
+            <p className="field-note">
+              Save your profile before tailoring so the engine uses the latest
+              template.
             </p>
           </div>
 
-          {/* Resume Preview (collapsible) */}
           {profile.resume_text && (
-            <details className="profile-card" style={{ cursor: "pointer" }}>
-              <summary className="profile-card-header" style={{ cursor: "pointer", margin: 0 }}>
-                <h3 className="profile-card-title" style={{ fontSize: "1rem" }}>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: "var(--foreground-muted)" }}>
-                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                    <polyline points="14 2 14 8 20 8" />
-                    <line x1="16" y1="13" x2="8" y2="13" />
-                    <line x1="16" y1="17" x2="8" y2="17" />
-                  </svg>
+            <details className="profile-card resume-view">
+              <summary>
+                <span className="resume-view-title">
+                  <FileText size={15} className="profile-title-icon" />
                   View Resume Text ({profile.resume_text.length} chars)
-                </h3>
+                </span>
+                <ChevronDown size={16} className="resume-view-chevron" />
               </summary>
-              <pre style={{
-                margin: "1rem 0 0",
-                padding: "1rem",
-                background: "var(--background)",
-                borderRadius: "var(--radius-md)",
-                border: "1px solid var(--border)",
-                fontSize: "0.8rem",
-                fontFamily: "monospace",
-                lineHeight: "1.6",
-                whiteSpace: "pre-wrap",
-                wordBreak: "break-word",
-                color: "var(--foreground)",
-                maxHeight: "300px",
-                overflowY: "auto",
-              }}>
-                {profile.resume_text}
-              </pre>
+              <pre className="resume-view-pre">{profile.resume_text}</pre>
             </details>
           )}
         </div>
 
-        {/* Right Column: AI-Extracted Profile */}
-        <div style={{ display: "flex", flexDirection: "column", gap: "1.5rem" }}>
+        {/* Right column: strength meter and extracted profile */}
+        <div className="profile-column">
           <ResumeStrengthCard resumeText={profile.resume_text} />
 
           <div className="profile-card">
-            <h3 className="profile-card-title" style={{ marginBottom: "1rem" }}>
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: "var(--primary)" }}>
-                <circle cx="12" cy="12" r="10" />
-                <line x1="12" y1="16" x2="12" y2="12" />
-                <line x1="12" y1="8" x2="12.01" y2="8" />
-              </svg>
-              Extracted Profile
-            </h3>
+            <div className="profile-card-header">
+              <h3 className="profile-card-title">
+                <Sparkles size={16} className="profile-title-icon" />
+                Extracted Profile
+              </h3>
+            </div>
 
-            {profile.full_name || profile.title || profile.email || profile.bio ? (
-              <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
-                {(profile.full_name || profile.title) && (
-                  <div style={{ padding: "0.75rem", background: "var(--background)", borderRadius: "var(--radius-md)", border: "1px solid var(--border)" }}>
+            {parsing ? (
+              <div>
+                <div
+                  className="skeleton skeleton-title"
+                  style={{ width: "55%" }}
+                />
+                <div className="skeleton skeleton-text w-3-4" />
+                <div
+                  className="skeleton skeleton-text w-1-2"
+                  style={{ marginBottom: 18 }}
+                />
+                <div className="skeleton skeleton-text w-full" />
+                <div className="skeleton skeleton-text w-3-4" />
+                <div
+                  className="skeleton skeleton-text w-1-2"
+                  style={{ marginBottom: 18 }}
+                />
+                <div className="skeleton skeleton-badge" />
+                <div className="skeleton skeleton-badge" />
+                <div className="skeleton skeleton-badge" />
+              </div>
+            ) : hasExtracted ? (
+              <>
+                {(profile.full_name ||
+                  profile.title ||
+                  profile.location) && (
+                  <div className="profile-identity">
                     {profile.full_name && (
-                      <div style={{ fontSize: "1.1rem", fontWeight: 700, color: "var(--foreground)", marginBottom: "0.15rem" }}>
+                      <div className="profile-identity-name">
                         {profile.full_name}
                       </div>
                     )}
                     {profile.title && (
-                      <div style={{ fontSize: "0.85rem", color: "var(--primary)" }}>
+                      <div className="profile-identity-title">
                         {profile.title}
                       </div>
                     )}
                     {profile.location && (
-                      <div style={{ fontSize: "0.8rem", color: "var(--foreground-muted)", marginTop: "0.25rem" }}>
+                      <div className="profile-identity-location">
                         {profile.location}
                       </div>
                     )}
                   </div>
                 )}
 
-                {(profile.email || profile.phone) && (
-                  <div>
-                    <p style={{ fontSize: "0.8rem", color: "var(--foreground-muted)", fontWeight: 600, textTransform: "uppercase", marginBottom: "0.4rem" }}>Contact</p>
-                    <div style={{ display: "flex", flexDirection: "column", gap: "0.4rem", padding: "0.75rem", background: "var(--background)", borderRadius: "var(--radius-md)", border: "1px solid var(--border)", fontSize: "0.85rem" }}>
-                      {profile.email && <div style={{ wordBreak: "break-all" }}><strong style={{ color: "var(--foreground-muted)", marginRight: "0.25rem" }}>Email:</strong> {profile.email}</div>}
-                      {profile.phone && <div><strong style={{ color: "var(--foreground-muted)", marginRight: "0.25rem" }}>Phone:</strong> {profile.phone}</div>}
-                      {profile.linkedin && <div style={{ wordBreak: "break-all" }}><strong style={{ color: "var(--foreground-muted)", marginRight: "0.25rem" }}>LinkedIn:</strong> {profile.linkedin}</div>}
-                      {profile.github && <div style={{ wordBreak: "break-all" }}><strong style={{ color: "var(--foreground-muted)", marginRight: "0.25rem" }}>GitHub:</strong> {profile.github}</div>}
-                      {profile.portfolio && <div style={{ wordBreak: "break-all" }}><strong style={{ color: "var(--foreground-muted)", marginRight: "0.25rem" }}>Portfolio:</strong> {profile.portfolio}</div>}
+                {contactRows.length > 0 && (
+                  <div className="extracted-block">
+                    <p className="extracted-label">Contact</p>
+                    <div className="extracted-box">
+                      {contactRows.map(([label, value]) => (
+                        <div className="contact-row" key={label}>
+                          <span className="contact-label">{label}</span>
+                          <span className="contact-value">{value}</span>
+                        </div>
+                      ))}
                     </div>
                   </div>
                 )}
 
                 {profile.bio && (
-                  <div>
-                    <p style={{ fontSize: "0.8rem", color: "var(--foreground-muted)", fontWeight: 600, textTransform: "uppercase", marginBottom: "0.4rem" }}>Summary</p>
-                    <div style={{ fontSize: "0.85rem", lineHeight: "1.6", color: "var(--foreground)", padding: "0.75rem", background: "var(--background)", borderRadius: "var(--radius-md)", border: "1px solid var(--border)" }}>
-                      {profile.bio}
-                    </div>
+                  <div className="extracted-block">
+                    <p className="extracted-label">Summary</p>
+                    <div className="summary-box">{profile.bio}</div>
                   </div>
                 )}
 
                 {skillsArray.length > 0 && (
-                  <div>
-                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "0.4rem" }}>
-                      <p style={{ fontSize: "0.8rem", color: "var(--foreground-muted)", fontWeight: 600, textTransform: "uppercase", margin: 0 }}>
+                  <div className="extracted-block">
+                    <div className="skills-head">
+                      <p className="extracted-label">
                         Skills &amp; Keywords ({skillsArray.length})
                       </p>
                       <button
                         type="button"
+                        className="clear-link"
                         onClick={clearSkills}
-                        style={{ background: "transparent", border: "none", color: "var(--danger)", fontSize: "0.75rem", fontWeight: 600, cursor: "pointer", padding: 0 }}
                       >
                         Clear all
                       </button>
                     </div>
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: "0.4rem" }}>
-                      {skillsArray.map((skill, index) => (
-                        <span
-                          key={`${skill}-${index}`}
-                          className="badge badge-primary"
-                          style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem", borderRadius: "4px", padding: "0.25rem 0.35rem 0.25rem 0.55rem", fontSize: "0.75rem" }}
-                        >
-                          {skill}
+                    <div className="skills-list">
+                      {skillsArray.map((skill, index) => {
+                        if (!skillsExpanded && index >= SKILL_PREVIEW_COUNT) {
+                          return null;
+                        }
+                        return (
+                          <span
+                            key={`${skill}-${index}`}
+                            className="skill-tag"
+                          >
+                            {skill}
+                            <button
+                              type="button"
+                              className="skill-tag-remove"
+                              onClick={() => removeSkill(index)}
+                              aria-label={`Remove ${skill}`}
+                              title={`Remove ${skill}`}
+                            >
+                              ×
+                            </button>
+                          </span>
+                        );
+                      })}
+                      {!skillsExpanded &&
+                        skillsArray.length > SKILL_PREVIEW_COUNT && (
                           <button
                             type="button"
-                            onClick={() => removeSkill(index)}
-                            aria-label={`Remove ${skill}`}
-                            title={`Remove ${skill}`}
-                            style={{
-                              background: "transparent",
-                              border: "none",
-                              color: "inherit",
-                              cursor: "pointer",
-                              padding: 0,
-                              lineHeight: 1,
-                              fontSize: "0.85rem",
-                              opacity: 0.75,
-                            }}
+                            className="skill-tag skill-tag-more"
+                            onClick={() => setSkillsExpanded(true)}
                           >
-                            ×
+                            +{skillsArray.length - SKILL_PREVIEW_COUNT} more
                           </button>
-                        </span>
-                      ))}
+                        )}
+                      {skillsExpanded &&
+                        skillsArray.length > SKILL_PREVIEW_COUNT && (
+                          <button
+                            type="button"
+                            className="skill-tag skill-tag-more"
+                            onClick={() => setSkillsExpanded(false)}
+                          >
+                            Show less
+                          </button>
+                        )}
                     </div>
                   </div>
                 )}
-              </div>
+              </>
             ) : (
-              <div style={{ textAlign: "center", padding: "2rem 1rem" }}>
-                <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{ color: "var(--foreground-muted)", marginBottom: "0.75rem", opacity: 0.4 }}>
-                  <polyline points="16 18 22 12 16 6" />
-                  <polyline points="8 6 2 12 8 18" />
-                </svg>
-                <p style={{ fontSize: "0.9rem", color: "var(--foreground-muted)", margin: 0 }}>
-                  Upload your resume to see extracted profile details.
-                </p>
+              <div className="profile-empty">
+                <FileText size={28} />
+                <p>Upload your resume to see extracted profile details.</p>
               </div>
             )}
           </div>
@@ -533,54 +668,73 @@ function ResumeStrengthCard({ resumeText }: { resumeText: string }) {
     return Math.min(100, score);
   };
 
+  const hasResume = Boolean(resumeText.trim());
   const strength = calculateStrength(resumeText);
   const charCount = resumeText.length;
   const hasEmail = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/.test(resumeText);
   const hasPhone = /(\+?\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}/.test(resumeText);
-  const hasSkills = /skills/i.test(resumeText);
-  const hasExperience = /experience|work/i.test(resumeText);
-  const hasEducation = /education/i.test(resumeText);
 
-  const strengthColor = () => {
-    if (strength >= 80) return "var(--success)";
-    if (strength >= 50) return "var(--warning)";
-    return "var(--danger)";
-  };
+  const checks = [
+    { label: "Resume length over 500 characters", passed: charCount > 500 },
+    { label: "Contact information present", passed: hasEmail || hasPhone },
+    { label: "Skills section found", passed: /skills/i.test(resumeText) },
+    {
+      label: "Experience section found",
+      passed: /experience|work/i.test(resumeText),
+    },
+    { label: "Education section found", passed: /education/i.test(resumeText) },
+  ];
+  const passedCount = checks.filter((check) => check.passed).length;
 
   return (
     <div className="profile-card">
-      <h3 className="profile-card-title" style={{ marginBottom: "1rem" }}>
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: strengthColor() }}>
-          <path d="M12 20V10" />
-          <path d="M18 20V4" />
-          <path d="M6 20v-4" />
-        </svg>
-        Resume Strength Meter
-      </h3>
-
-      <div className="strength-container">
-        <div className="strength-header">
-          <span style={{ color: "var(--foreground-muted)" }}>Completeness Score</span>
-          <span style={{ color: strengthColor(), fontSize: "1.25rem", fontWeight: 700 }}>{strength}%</span>
-        </div>
-        <div className="strength-bar-bg">
-          <div
-            className="strength-bar-fill"
-            style={{
-              width: `${strength}%`,
-              backgroundColor: strengthColor(),
-            }}
-          />
-        </div>
+      <div className="profile-card-header">
+        <h3 className="profile-card-title">
+          <BarChart3 size={16} className="profile-title-icon" />
+          Resume Strength Meter
+        </h3>
+        {hasResume && <span className="match-pill">{strength}%</span>}
       </div>
 
-      <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}>
-        <ChecklistItem checked={charCount > 500} label="Optimal length (&gt;500 chars)" />
-        <ChecklistItem checked={hasEmail || hasPhone} label="Contact Information present" />
-        <ChecklistItem checked={hasSkills} label="Skills section found" />
-        <ChecklistItem checked={hasExperience} label="Professional Experience section" />
-        <ChecklistItem checked={hasEducation} label="Education details found" />
-      </div>
+      {hasResume ? (
+        <>
+          <div>
+            <div className="strength-label-row">
+              <span>Completeness Score</span>
+              <span className="strength-checks">
+                {passedCount} / {checks.length} Checks
+              </span>
+            </div>
+            <div className="strength-bar-bg">
+              <div
+                className="strength-bar-fill"
+                style={{
+                  width: `${strength}%`,
+                  backgroundColor: "var(--success)",
+                }}
+              />
+            </div>
+          </div>
+
+          <div>
+            <div className="strength-divider" />
+            <div>
+              {checks.map((check) => (
+                <ChecklistItem
+                  key={check.label}
+                  checked={check.passed}
+                  label={check.label}
+                />
+              ))}
+            </div>
+          </div>
+        </>
+      ) : (
+        <div className="profile-empty">
+          <BarChart3 size={28} />
+          <p>Upload your resume to see your completeness score and checklist.</p>
+        </div>
+      )}
     </div>
   );
 }
@@ -588,10 +742,18 @@ function ResumeStrengthCard({ resumeText }: { resumeText: string }) {
 function ChecklistItem({ checked, label }: { checked: boolean; label: string }) {
   return (
     <div className="checklist-item">
-      <span className={`checklist-icon ${checked ? "checked" : "unchecked"}`}>
-        {checked ? "✓" : "○"}
-      </span>
-      <span style={{ color: checked ? "var(--foreground)" : "var(--foreground-muted)" }}>
+      {checked ? (
+        <span className="checklist-icon checked">
+          <Check size={11} strokeWidth={3} />
+        </span>
+      ) : (
+        <span className="checklist-icon unchecked">
+          <Circle size={15} />
+        </span>
+      )}
+      <span
+        style={{ color: checked ? "var(--foreground)" : "var(--foreground-muted)" }}
+      >
         {label}
       </span>
     </div>

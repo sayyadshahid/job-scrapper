@@ -195,18 +195,18 @@ export default function PureScraperTab() {
 
   const sourceTypeColor = (type: string) => {
     switch (type) {
-      case "api": return { bg: "rgba(16,185,129,0.15)", color: "#34d399" };
-      case "rss": return { bg: "rgba(59,130,246,0.15)", color: "#60a5fa" };
-      case "html": return { bg: "rgba(245,158,11,0.15)", color: "#fbbf24" };
-      default: return { bg: "rgba(148,163,184,0.15)", color: "#94a3b8" };
+      case "api": return { bg: "rgba(6,78,59,0.5)", color: "#6ee7b7" };
+      case "rss": return { bg: "rgba(250,250,250,0.07)", color: "#d4d4d8" };
+      case "html": return { bg: "rgba(67,20,7,0.5)", color: "#fdba74" };
+      default: return { bg: "rgba(250,250,250,0.07)", color: "#a1a1aa" };
     }
   };
 
   const jobTypeColor = (type: string) => {
     switch (type) {
-      case "remote": return { bg: "rgba(16,185,129,0.15)", color: "#34d399" };
-      case "hybrid": return { bg: "rgba(59,130,246,0.15)", color: "#60a5fa" };
-      default: return { bg: "rgba(148,163,184,0.15)", color: "#cbd5e1" };
+      case "remote": return { bg: "rgba(6,78,59,0.5)", color: "#6ee7b7" };
+      case "hybrid": return { bg: "rgba(67,20,7,0.5)", color: "#fdba74" };
+      default: return { bg: "rgba(250,250,250,0.07)", color: "#d4d4d8" };
     }
   };
 

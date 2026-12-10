@@ -2,7 +2,7 @@ import { useState, useEffect } from "react";
 import { fetchSavedJobs, draftEmail, tailorResume } from "../services/api";
 import { exportJobsToFormat } from "../utils/export";
 
-export default function HistoryTab() {
+export default function HistoryTab({ onCountChange }: { onCountChange?: () => void }) {
   const [loading, setLoading] = useState(false);
   const [savedJobs, setSavedJobs] = useState<any[]>([]);
   const [expandedSession, setExpandedSession] = useState<string | null>(null);
@@ -18,8 +18,14 @@ export default function HistoryTab() {
 
   useEffect(() => {
     setLoading(true);
-    fetchSavedJobs().then(data => setSavedJobs(data)).catch(console.error).finally(() => setLoading(false));
-  }, []);
+    fetchSavedJobs()
+      .then((data) => {
+        setSavedJobs(data);
+        onCountChange?.();
+      })
+      .catch(console.error)
+      .finally(() => setLoading(false));
+  }, [onCountChange]);
 
   const handleDraftEmail = async (jobId: number) => {
     setDraftingId(jobId);
@@ -196,7 +202,7 @@ export default function HistoryTab() {
                   onClick={() => setExpandedSession(isExpanded ? null : session)}
                 >
                   <h3 style={{ margin: 0, fontSize: '1.1rem', color: 'var(--foreground)' }}>{session}</h3>
-                  <span style={{ background: 'var(--primary)', color: '#fff', padding: '0.25rem 0.75rem', borderRadius: '99px', fontSize: '0.85rem', fontWeight: 'bold' }}>
+                  <span className="count-pill">
                     {sessionJobs.length} Jobs
                   </span>
                 </div>
@@ -233,7 +239,7 @@ export default function HistoryTab() {
                                 </div>
                               </td>
                               <td>
-                                {job.match_score !== null && renderMatchScore(job.match_score)}
+                                {typeof job.match_score === "number" && renderMatchScore(job.match_score)}
                                 {job.missing_keywords && (
                                   <div className="missing-keywords-box">
                                     <strong style={{ display: 'block', marginBottom: '0.25rem' }}>Missing Keywords:</strong>
@@ -299,7 +305,7 @@ export default function HistoryTab() {
                                   <button 
                                     onClick={() => handleDraftEmail(job.id)} 
                                     disabled={draftingId === job.id} 
-                                    className="btn-purple"
+                                    className="btn-secondary"
                                   >
                                     {draftingId === job.id ? "Drafting..." : "Draft Email"}
                                   </button>

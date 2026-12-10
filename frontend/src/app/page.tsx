@@ -1,115 +1,201 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import Sidebar from "../components/Sidebar";
+import { useCallback, useEffect, useState } from "react";
+import { Briefcase, History, Search, User, Zap } from "lucide-react";
+import ScraperCriteria from "../components/ScraperCriteria";
 import ProfileTab from "../components/ProfileTab";
 import HistoryTab from "../components/HistoryTab";
 import SearchResults from "../components/SearchResults";
-import { scrapeJobs } from "../services/api";
 import PureScraperTab from "../components/PureScraperTab";
+import { fetchProfile, fetchSavedJobs, scrapeJobs } from "../services/api";
+
+type Tab = "search" | "history" | "profile" | "pure-scraper";
+
+interface SessionContext {
+  role: string;
+  location: string;
+  targetSite: string;
+  workModel: string;
+  datePosted: string;
+  experienceLevel: string;
+}
+
+const emptySession: SessionContext = {
+  role: "",
+  location: "",
+  targetSite: "",
+  workModel: "",
+  datePosted: "",
+  experienceLevel: "",
+};
 
 export default function Home() {
-  const [activeTab, setActiveTab] = useState("search");
-  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<Tab>("search");
 
-  useEffect(() => {
-    const mq = window.matchMedia("(min-width: 1025px)");
-    const onChange = () => {
-      if (mq.matches) setIsSidebarOpen(false);
-    };
-    onChange();
-    mq.addEventListener("change", onChange);
-    return () => mq.removeEventListener("change", onChange);
-  }, []);
-  
   // Search state
   const [jobs, setJobs] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
-  const [sessionContext, setSessionContext] = useState({ role: "", location: "", targetSite: "" });
+  const [error, setError] = useState<string | null>(null);
+  const [lastPayload, setLastPayload] = useState<any | null>(null);
+  const [sessionContext, setSessionContext] = useState<SessionContext>(emptySession);
+
+  // Navbar state
+  const [profileName, setProfileName] = useState("");
+  const [savedCount, setSavedCount] = useState(0);
+
+  const refreshSavedCount = useCallback(() => {
+    fetchSavedJobs()
+      .then((data) => setSavedCount(Array.isArray(data) ? data.length : 0))
+      .catch(() => {
+        /* count is decorative; keep the app usable if it fails */
+      });
+  }, []);
+
+  const refreshProfileName = useCallback(() => {
+    fetchProfile()
+      .then((data) => setProfileName(data?.full_name || ""))
+      .catch(() => {
+        /* profile is optional for the navbar */
+      });
+  }, []);
+
+  useEffect(() => {
+    refreshProfileName();
+    refreshSavedCount();
+  }, [refreshProfileName, refreshSavedCount]);
 
   const handleSearch = async (payload: any) => {
     setLoading(true);
     setJobs([]);
-    setSessionContext({ role: payload.role, location: payload.location, targetSite: payload.target_site });
-    setIsSidebarOpen(false); // Close sidebar on mobile after search
-    
+    setError(null);
+    setLastPayload(payload);
+    setSessionContext({
+      role: payload.role || "",
+      location: payload.location || "",
+      targetSite: payload.target_site || "",
+      workModel: payload.work_model || "",
+      datePosted: payload.date_posted || "",
+      experienceLevel: payload.experience_level || "",
+    });
+
     try {
       const data = await scrapeJobs(payload);
-      setJobs(data);
+      setJobs(Array.isArray(data) ? data : []);
     } catch (err: any) {
-      alert(`Error occurred while scraping: ${err.message}`);
+      const message =
+        err?.response?.data?.detail ||
+        err?.message ||
+        "Something went wrong while scraping. Please try again.";
+      setError(String(message));
     } finally {
       setLoading(false);
     }
   };
 
+  const handleRetry = () => {
+    if (lastPayload) handleSearch(lastPayload);
+  };
+
+  const initials =
+    profileName
+      .trim()
+      .split(/\s+/)
+      .map((word) => word[0])
+      .slice(0, 2)
+      .join("")
+      .toUpperCase() || "JS";
+
   return (
-    <div className="dashboard-layout">
-      <header className="header">
-        <div className="header-title" style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-          <button 
-            className="mobile-toggle" 
-            onClick={() => setIsSidebarOpen(!isSidebarOpen)}
-            aria-label="Toggle Menu"
-          >
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <line x1="3" y1="12" x2="21" y2="12"></line>
-              <line x1="3" y1="6" x2="21" y2="6"></line>
-              <line x1="3" y1="18" x2="21" y2="18"></line>
-            </svg>
-          </button>
-          <h1>Job Scraper Pro</h1>
+    <div className="app-shell">
+      <header className="navbar">
+        <div className="navbar-left">
+          <span className="brand-logo" aria-hidden="true">
+            <Briefcase size={17} strokeWidth={2.2} />
+          </span>
+          <span className="brand-name">Job Scraper Pro</span>
+          <span className="version-pill">v2.4</span>
         </div>
-        <nav style={{ display: 'flex', gap: '0.25rem', background: 'var(--background)', padding: '0.25rem', borderRadius: 'var(--radius-lg)' }}>
+
+        <nav className="navbar-center" role="tablist" aria-label="Main navigation">
           <button
-            onClick={() => setActiveTab('pure-scraper')}
-            style={{
-              padding: '0.5rem 1rem', border: 'none', borderRadius: 'var(--radius-md)',
-              background: activeTab === 'pure-scraper' ? 'var(--surface)' : 'transparent',
-              color: activeTab === 'pure-scraper' ? 'var(--primary)' : 'var(--foreground-muted)',
-              fontWeight: 600, fontSize: '0.85rem', cursor: 'pointer',
-              fontFamily: 'Inter, sans-serif', transition: 'all 0.2s ease',
-            }}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "search"}
+            className={`nav-tab ${activeTab === "search" ? "active" : ""}`}
+            onClick={() => setActiveTab("search")}
           >
-            Pure Scraper
+            <Search size={14} />
+            Search
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "history"}
+            className={`nav-tab ${activeTab === "history" ? "active" : ""}`}
+            onClick={() => setActiveTab("history")}
+          >
+            <History size={14} />
+            History
+            <span className="nav-count">{savedCount}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "profile"}
+            className={`nav-tab ${activeTab === "profile" ? "active" : ""}`}
+            onClick={() => setActiveTab("profile")}
+          >
+            <User size={14} />
+            Profile
           </button>
         </nav>
+
+        <div className="navbar-right">
+          <button
+            type="button"
+            className={`pure-pill ${activeTab === "pure-scraper" ? "active" : ""}`}
+            onClick={() => setActiveTab("pure-scraper")}
+            aria-pressed={activeTab === "pure-scraper"}
+            title="Open the keyword-based scraper"
+          >
+            <Zap size={13} />
+            Pure Scraper
+          </button>
+
+          <span className="nav-divider" aria-hidden="true" />
+
+          <div className="nav-user">
+            <span className="avatar" aria-hidden="true">
+              {initials}
+            </span>
+            <span className="nav-username">{profileName || "Your profile"}</span>
+          </div>
+        </div>
       </header>
 
-      <div className="dashboard-body">
-        {/* Mobile overlay */}
-        {isSidebarOpen && (
-          <div 
-            style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.5)', zIndex: 5 }}
-            onClick={() => setIsSidebarOpen(false)}
+      {activeTab === "search" ? (
+        <div className="workspace">
+          <ScraperCriteria onSearch={handleSearch} loading={loading} />
+          <SearchResults
+            jobs={jobs}
+            loading={loading}
+            error={error}
+            onClear={() => {
+              setJobs([]);
+              setError(null);
+            }}
+            onRetry={handleRetry}
+            onSaved={refreshSavedCount}
+            sessionContext={sessionContext}
           />
-        )}
-        
-        <Sidebar 
-          activeTab={activeTab} 
-          setActiveTab={setActiveTab} 
-          onSearch={handleSearch} 
-          loading={loading}
-          isOpen={isSidebarOpen}
-        />
-
-        <main className="main-content">
-          {activeTab === "profile" && <ProfileTab />}
-          
-          {activeTab === "search" && (
-            <SearchResults 
-              jobs={jobs} 
-              loading={loading} 
-              onClear={() => setJobs([])} 
-              sessionContext={sessionContext} 
-            />
-          )}
-
-          {activeTab === "saved" && <HistoryTab />}
-
+        </div>
+      ) : (
+        <div className="workspace single">
+          {activeTab === "history" && <HistoryTab onCountChange={refreshSavedCount} />}
+          {activeTab === "profile" && <ProfileTab onSaved={refreshProfileName} />}
           {activeTab === "pure-scraper" && <PureScraperTab />}
-        </main>
-      </div>
+        </div>
+      )}
     </div>
   );
 }

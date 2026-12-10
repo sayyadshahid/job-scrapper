@@ -1,21 +1,122 @@
-import { useState } from "react";
+"use client";
+
+import { useEffect, useState } from "react";
+import {
+  AlertCircle,
+  Download,
+  ExternalLink,
+  RotateCw,
+  Save,
+  Search,
+  SlidersHorizontal,
+} from "lucide-react";
 import { saveJobs } from "../services/api";
 import { exportJobsToFormat } from "../utils/export";
+
+interface SessionContext {
+  role?: string;
+  location?: string;
+  targetSite?: string;
+  workModel?: string;
+  datePosted?: string;
+  experienceLevel?: string;
+}
+
 interface SearchResultsProps {
   jobs: any[];
   loading: boolean;
+  error?: string | null;
   onClear: () => void;
-  sessionContext: { role: string; location: string; targetSite: string };
+  onRetry?: () => void;
+  onSaved?: () => void;
+  sessionContext: SessionContext;
 }
 
-export default function SearchResults({ jobs, loading, onClear, sessionContext }: SearchResultsProps) {
+const SITE_LABELS: Record<string, string> = {
+  all: "All platforms",
+  linkedin: "LinkedIn",
+  indeed: "Indeed",
+  glassdoor: "Glassdoor",
+  wellfound: "Wellfound",
+  foundit: "FoundIt",
+  naukri: "Naukri",
+  unstop: "Unstop",
+  workindia: "WorkIndia",
+  internshala: "Internshala",
+  shine: "Shine",
+  timesjobs: "TimesJobs",
+  remotive: "Remotive",
+  arbeitnow: "Arbeitnow",
+  jobicy: "Jobicy",
+};
+
+const siteLabel = (value?: string) => {
+  if (!value) return "";
+  return SITE_LABELS[value.toLowerCase()] || value;
+};
+
+const relativeDays = (text?: string) => {
+  if (!text) return 9999;
+  const t = text.toLowerCase();
+  if (
+    t.includes("just") ||
+    t.includes("now") ||
+    t.includes("minute") ||
+    t.includes("hour") ||
+    t.includes("today")
+  ) {
+    return 0;
+  }
+  const match = t.match(/(\d+)\s*(day|week|month|year)/);
+  if (!match) return 9999;
+  const value = Number(match[1]);
+  const unit = match[2];
+  const factor = unit === "day" ? 1 : unit === "week" ? 7 : unit === "month" ? 30 : 365;
+  return value * factor;
+};
+
+const detectWorkModel = (job: any) => {
+  const haystack = `${job.location || ""} ${job.title || ""}`.toLowerCase();
+  if (haystack.includes("remote") || haystack.includes("wfh")) return "Remote";
+  if (haystack.includes("hybrid")) return "Hybrid";
+  return "";
+};
+
+const getTags = (job: any): string[] => {
+  const raw = Array.isArray(job.tags)
+    ? job.tags
+    : Array.isArray(job.skills)
+      ? job.skills
+      : typeof job.tags === "string"
+        ? job.tags.split(",")
+        : typeof job.skills === "string"
+          ? job.skills.split(",")
+          : [];
+  return raw.map((tag: unknown) => String(tag).trim()).filter(Boolean).slice(0, 8);
+};
+
+export default function SearchResults({
+  jobs,
+  loading,
+  error,
+  onClear,
+  onRetry,
+  onSaved,
+  sessionContext,
+}: SearchResultsProps) {
   const [selectedJobIndices, setSelectedJobIndices] = useState<Set<number>>(new Set());
   const [isBulkSaving, setIsBulkSaving] = useState(false);
+  const [sortBy, setSortBy] = useState<"match" | "newest" | "company">("match");
 
   const [searchTerm, setSearchTerm] = useState("");
   const [sourceFilter, setSourceFilter] = useState("All");
   const [timeFilter, setTimeFilter] = useState("All Time");
   const [workModeFilter, setWorkModeFilter] = useState("All");
+
+  // A new scrape replaces the job list; drop selections from the old list.
+  useEffect(() => {
+    setSelectedJobIndices(new Set());
+  }, [jobs]);
 
   const toggleSelection = (idx: number) => {
     const newSet = new Set(selectedJobIndices);
@@ -27,14 +128,17 @@ export default function SearchResults({ jobs, loading, onClear, sessionContext }
   const bulkSave = async () => {
     if (selectedJobIndices.size === 0) return;
     setIsBulkSaving(true);
-    
-    const jobsToSave = Array.from(selectedJobIndices).map(idx => jobs[idx]);
+
+    const jobsToSave = Array.from(selectedJobIndices)
+      .map((idx) => jobs[idx])
+      .filter(Boolean);
     const sessionName = `${sessionContext.role} in ${sessionContext.location} (${sessionContext.targetSite}) - ${new Date().toLocaleDateString()}`;
 
     try {
       await saveJobs(jobsToSave, sessionName);
       alert("Jobs saved successfully! Contact info and match scores extracted.");
       setSelectedJobIndices(new Set());
+      onSaved?.();
       onClear();
     } catch (err: any) {
       alert(`Error saving jobs: ${err.message}`);
@@ -43,122 +147,229 @@ export default function SearchResults({ jobs, loading, onClear, sessionContext }
     }
   };
 
-  const uniqueSources = Array.from(new Set(jobs.map(j => j.source))).filter(Boolean);
+  const uniqueSources = Array.from(new Set(jobs.map((j) => j.source))).filter(Boolean);
 
-  const filteredJobs = jobs.map((job, originalIndex) => ({ job, originalIndex })).filter(({ job }) => {
-    if (searchTerm) {
-      const term = searchTerm.toLowerCase();
-      const match = (job.title?.toLowerCase().includes(term)) ||
-                    (job.company?.toLowerCase().includes(term)) ||
-                    (job.description?.toLowerCase().includes(term)) ||
-                    (job.location?.toLowerCase().includes(term));
-      if (!match) return false;
-    }
-
-    if (sourceFilter && sourceFilter !== "All") {
-      if (job.source !== sourceFilter) return false;
-    }
-
-    if (timeFilter && timeFilter !== "All Time") {
-      const pt = job.posted_time?.toLowerCase() || "";
-      if (timeFilter === "Last 24 hours") {
-        if (!pt.includes("hour") && !pt.includes("today") && !pt.includes("now") && !pt.includes("minute") && !pt.includes("second") && pt !== "1 day ago") return false;
-      } else if (timeFilter === "Last 7 days") {
-        if (pt.includes("month") || pt.includes("year") || pt.includes("2 week") || pt.includes("3 week") || pt.includes("4 week")) return false;
-      } else if (timeFilter === "Last 30 days") {
-        if (pt.includes("year") || pt.includes("2 month") || pt.includes("3 month")) return false;
+  const filteredJobs = jobs
+    .map((job, originalIndex) => ({ job, originalIndex }))
+    .filter(({ job }) => {
+      if (searchTerm) {
+        const term = searchTerm.toLowerCase();
+        const match =
+          job.title?.toLowerCase().includes(term) ||
+          job.company?.toLowerCase().includes(term) ||
+          job.description?.toLowerCase().includes(term) ||
+          job.location?.toLowerCase().includes(term);
+        if (!match) return false;
       }
-    }
 
-    if (workModeFilter && workModeFilter !== "All") {
-      const isRemote = job.location?.toLowerCase().includes("remote") || job.title?.toLowerCase().includes("remote") || job.description?.toLowerCase().includes("remote") || job.location?.toLowerCase().includes("wfh") || job.description?.toLowerCase().includes("wfh");
-      const isHybrid = job.location?.toLowerCase().includes("hybrid") || job.title?.toLowerCase().includes("hybrid") || job.description?.toLowerCase().includes("hybrid");
-      
-      if (workModeFilter === "Remote" && !isRemote) return false;
-      if (workModeFilter === "Hybrid" && !isHybrid) return false;
-      if (workModeFilter === "On-site" && (isRemote || isHybrid)) return false;
-    }
+      if (sourceFilter && sourceFilter !== "All") {
+        if (job.source !== sourceFilter) return false;
+      }
 
-    return true;
+      if (timeFilter && timeFilter !== "All Time") {
+        const pt = job.posted_time?.toLowerCase() || "";
+        if (timeFilter === "Last 24 hours") {
+          if (
+            !pt.includes("hour") &&
+            !pt.includes("today") &&
+            !pt.includes("now") &&
+            !pt.includes("minute") &&
+            !pt.includes("second") &&
+            pt !== "1 day ago"
+          )
+            return false;
+        } else if (timeFilter === "Last 7 days") {
+          if (
+            pt.includes("month") ||
+            pt.includes("year") ||
+            pt.includes("2 week") ||
+            pt.includes("3 week") ||
+            pt.includes("4 week")
+          )
+            return false;
+        } else if (timeFilter === "Last 30 days") {
+          if (pt.includes("year") || pt.includes("2 month") || pt.includes("3 month")) return false;
+        }
+      }
+
+      if (workModeFilter && workModeFilter !== "All") {
+        const isRemote =
+          job.location?.toLowerCase().includes("remote") ||
+          job.title?.toLowerCase().includes("remote") ||
+          job.description?.toLowerCase().includes("remote") ||
+          job.location?.toLowerCase().includes("wfh") ||
+          job.description?.toLowerCase().includes("wfh");
+        const isHybrid =
+          job.location?.toLowerCase().includes("hybrid") ||
+          job.title?.toLowerCase().includes("hybrid") ||
+          job.description?.toLowerCase().includes("hybrid");
+
+        if (workModeFilter === "Remote" && !isRemote) return false;
+        if (workModeFilter === "Hybrid" && !isHybrid) return false;
+        if (workModeFilter === "On-site" && (isRemote || isHybrid)) return false;
+      }
+
+      return true;
+    });
+
+  const sortedJobs = [...filteredJobs].sort((a, b) => {
+    if (sortBy === "match") {
+      const aScore = typeof a.job.match_score === "number" ? a.job.match_score : -1;
+      const bScore = typeof b.job.match_score === "number" ? b.job.match_score : -1;
+      return bScore - aScore;
+    }
+    if (sortBy === "newest") {
+      return relativeDays(a.job.posted_time) - relativeDays(b.job.posted_time);
+    }
+    return (a.job.company || "").localeCompare(b.job.company || "");
   });
 
-  const isAllFilteredSelected = filteredJobs.length > 0 && filteredJobs.every(f => selectedJobIndices.has(f.originalIndex));
+  const isAllFilteredSelected =
+    sortedJobs.length > 0 && sortedJobs.every((f) => selectedJobIndices.has(f.originalIndex));
+
+  const toggleAllFiltered = () => {
+    const newSet = new Set(selectedJobIndices);
+    if (isAllFilteredSelected) {
+      sortedJobs.forEach((f) => newSet.delete(f.originalIndex));
+    } else {
+      sortedJobs.forEach((f) => newSet.add(f.originalIndex));
+    }
+    setSelectedJobIndices(newSet);
+  };
+
+  const summaryParts = [
+    sessionContext.targetSite ? siteLabel(sessionContext.targetSite) : "",
+    sessionContext.workModel && sessionContext.workModel !== "Any" ? sessionContext.workModel : "",
+    sessionContext.datePosted && sessionContext.datePosted !== "Any" ? sessionContext.datePosted : "",
+    sessionContext.experienceLevel && sessionContext.experienceLevel !== "Any"
+      ? sessionContext.experienceLevel
+      : "",
+    sessionContext.location || "",
+  ].filter(Boolean);
+
+  const hasJobs = jobs.length > 0;
+  const matchedCount = filteredJobs.length;
 
   return (
-    <>
-      <div className="content-header" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
-          <h2>Search Results {jobs.length > 0 && `(${filteredJobs.length} visible)`}</h2>
-          <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
-            {filteredJobs.length > 0 && (
-              <>
-                <button 
-                  onClick={() => {
-                    const newSet = new Set(selectedJobIndices);
-                    if (isAllFilteredSelected) {
-                      filteredJobs.forEach(f => newSet.delete(f.originalIndex));
-                    } else {
-                      filteredJobs.forEach(f => newSet.add(f.originalIndex));
-                    }
-                    setSelectedJobIndices(newSet);
-                  }} 
-                  className="btn-secondary" 
-                  style={{ width: 'auto', padding: '0.5rem 1rem' }}
-                >
-                  {isAllFilteredSelected ? "Deselect All" : "Select All"}
-                </button>
-                <button 
-                  onClick={() => exportJobsToFormat(filteredJobs.map(f => f.job), "search_results", "csv")} 
-                  className="btn-secondary" 
-                  style={{ width: 'auto', padding: '0.5rem 1rem' }}
-                >
-                  Download CSV
-                </button>
-                <button 
-                  onClick={() => exportJobsToFormat(filteredJobs.map(f => f.job), "search_results", "xlsx")} 
-                  className="btn-secondary" 
-                  style={{ width: 'auto', padding: '0.5rem 1rem' }}
-                >
-                  Download Excel
-                </button>
-              </>
-            )}
-            {selectedJobIndices.size > 0 && (
-              <button onClick={bulkSave} disabled={isBulkSaving} className="btn-success" style={{ width: 'auto' }}>
-                {isBulkSaving ? "Saving & Analyzing..." : `Save Selected (${selectedJobIndices.size})`}
+    <div className="results-stack">
+      <header className="results-header">
+        <div className="results-header-top">
+          <div>
+            <div className="results-title-row">
+              <h2 className="results-title">Search Results</h2>
+              <span className="matched-pill">
+                {loading ? "Searching" : `${hasJobs ? matchedCount : 0} Matched`}
+              </span>
+            </div>
+            <p className="results-sub">
+              {summaryParts.length > 0 ? summaryParts.join(" • ") : "Set your criteria to start searching."}
+            </p>
+          </div>
+
+          <div className="results-controls">
+            {hasJobs && (
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={toggleAllFiltered}
+                title={isAllFilteredSelected ? "Deselect all visible jobs" : "Select all visible jobs"}
+              >
+                {isAllFilteredSelected ? "Clear selection" : "Select all"}
               </button>
             )}
+
+            <select
+              className="select btn-icon"
+              aria-label="Sort results"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as "match" | "newest" | "company")}
+            >
+              <option value="match">Sort: Highest Match</option>
+              <option value="newest">Sort: Newest</option>
+              <option value="company">Sort: Company A–Z</option>
+            </select>
+
+            <button
+              type="button"
+              className="btn-secondary btn-icon"
+              onClick={() => exportJobsToFormat(sortedJobs.map((f) => f.job), "search_results", "csv")}
+              disabled={!hasJobs}
+              title="Download CSV"
+            >
+              <Download size={13} />
+              CSV
+            </button>
+
+            <button
+              type="button"
+              className="btn-secondary btn-icon"
+              onClick={() => exportJobsToFormat(sortedJobs.map((f) => f.job), "search_results", "xlsx")}
+              disabled={!hasJobs}
+              title="Download Excel"
+            >
+              <Download size={13} />
+              XLSX
+            </button>
+
+            <button
+              type="button"
+              className="btn-secondary btn-icon"
+              onClick={bulkSave}
+              disabled={isBulkSaving || selectedJobIndices.size === 0}
+              title={
+                selectedJobIndices.size === 0
+                  ? "Select at least one job to save this session"
+                  : "Save selected jobs"
+              }
+            >
+              {isBulkSaving ? (
+                <span className="spinner on-dark" />
+              ) : (
+                <Save size={13} />
+              )}
+              {isBulkSaving ? "Saving..." : "Save Session"}
+            </button>
           </div>
         </div>
 
-        {jobs.length > 0 && (
-          <div className="filters-bar">
-            <input 
-              type="text" 
-              placeholder="Search title, company, description, location..." 
-              value={searchTerm} 
-              onChange={e => setSearchTerm(e.target.value)} 
-              style={{ flex: '1 1 250px' }} 
+        {hasJobs && (
+          <div className="results-filters">
+            <input
+              type="text"
+              className="input"
+              placeholder="Search title, company, description, location..."
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
             />
-            <select 
-              value={workModeFilter} 
-              onChange={e => setWorkModeFilter(e.target.value)}
+            <select
+              className="select"
+              aria-label="Filter by work mode"
+              value={workModeFilter}
+              onChange={(e) => setWorkModeFilter(e.target.value)}
             >
               <option value="All">All Work Modes</option>
               <option value="Remote">Remote</option>
               <option value="Hybrid">Hybrid</option>
               <option value="On-site">On-site</option>
             </select>
-            <select 
-              value={sourceFilter} 
-              onChange={e => setSourceFilter(e.target.value)}
+            <select
+              className="select"
+              aria-label="Filter by platform"
+              value={sourceFilter}
+              onChange={(e) => setSourceFilter(e.target.value)}
             >
               <option value="All">All Platforms</option>
-              {uniqueSources.map(s => <option key={s as string} value={s as string}>{s as string}</option>)}
+              {uniqueSources.map((s) => (
+                <option key={s as string} value={s as string}>
+                  {s as string}
+                </option>
+              ))}
             </select>
-            <select 
-              value={timeFilter} 
-              onChange={e => setTimeFilter(e.target.value)}
+            <select
+              className="select"
+              aria-label="Filter by date posted"
+              value={timeFilter}
+              onChange={(e) => setTimeFilter(e.target.value)}
             >
               <option value="All Time">All Time</option>
               <option value="Last 24 hours">Last 24 hours</option>
@@ -167,135 +378,141 @@ export default function SearchResults({ jobs, loading, onClear, sessionContext }
             </select>
           </div>
         )}
-      </div>
+      </header>
 
       {loading ? (
-        <div className="table-container">
-          <table>
-            <thead>
-              <tr>
-                <th style={{ width: '5%' }}><div className="skeleton skeleton-text w-full"></div></th>
-                <th style={{ width: '25%' }}><div className="skeleton skeleton-text w-3-4"></div></th>
-                <th style={{ width: '15%' }}><div className="skeleton skeleton-text w-1-2"></div></th>
-                <th style={{ width: '45%' }}><div className="skeleton skeleton-text w-full"></div></th>
-                <th style={{ width: '10%' }}><div className="skeleton skeleton-text w-full"></div></th>
-              </tr>
-            </thead>
-            <tbody>
-              {[1, 2, 3, 4, 5].map((_, i) => (
-                <tr key={i}>
-                  <td><div className="skeleton skeleton-text" style={{ width: '18px', height: '18px' }}></div></td>
-                  <td>
-                    <div className="skeleton skeleton-title"></div>
-                    <div className="skeleton skeleton-text w-1-2"></div>
-                    <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
-                      <div className="skeleton skeleton-badge"></div>
-                      <div className="skeleton skeleton-badge"></div>
-                    </div>
-                  </td>
-                  <td><div className="skeleton skeleton-text w-full"></div></td>
-                  <td>
-                    <div className="skeleton skeleton-text w-full"></div>
-                    <div className="skeleton skeleton-text w-full"></div>
-                    <div className="skeleton skeleton-text w-3-4"></div>
-                  </td>
-                  <td><div className="skeleton skeleton-button"></div></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="results-stack" aria-busy="true" aria-label="Loading jobs">
+          {[1, 2, 3].map((i) => (
+            <div key={i} className="skeleton-card">
+              <div className="skeleton skeleton-title" />
+              <div className="skeleton skeleton-text w-3-4" />
+              <div className="skeleton skeleton-text w-full" />
+              <div style={{ display: "flex", gap: "8px" }}>
+                <div className="skeleton skeleton-badge" />
+                <div className="skeleton skeleton-badge" />
+                <div className="skeleton skeleton-badge" />
+              </div>
+              <div style={{ display: "flex", gap: "8px", paddingTop: "10px" }}>
+                <div className="skeleton skeleton-button" />
+                <div className="skeleton skeleton-button" />
+              </div>
+            </div>
+          ))}
         </div>
-      ) : jobs.length === 0 ? (
-        <div className="empty-state">
-          <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{ marginBottom: '1rem', color: 'var(--foreground-muted)' }}>
-            <circle cx="11" cy="11" r="8"></circle>
-            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-          </svg>
+      ) : error ? (
+        <div className="state-card" role="alert">
+          <AlertCircle size={34} className="state-icon" />
+          <h3>Couldn&apos;t fetch jobs</h3>
+          <p>{error}</p>
+          {onRetry && (
+            <button type="button" className="btn-secondary" onClick={onRetry}>
+              <RotateCw size={14} />
+              Retry
+            </button>
+          )}
+        </div>
+      ) : !hasJobs ? (
+        <div className="state-card">
+          <Search size={34} className="state-icon" />
           <h3>No jobs found</h3>
           <p>Try adjusting your search criteria and run a new scrape.</p>
         </div>
-      ) : filteredJobs.length === 0 ? (
-        <div className="empty-state">
-          <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{ marginBottom: '1rem', color: 'var(--foreground-muted)' }}>
-            <line x1="4" y1="21" x2="4" y2="14"></line>
-            <line x1="4" y1="10" x2="4" y2="3"></line>
-            <line x1="12" y1="21" x2="12" y2="12"></line>
-            <line x1="12" y1="8" x2="12" y2="3"></line>
-            <line x1="20" y1="21" x2="20" y2="16"></line>
-            <line x1="20" y1="12" x2="20" y2="3"></line>
-            <line x1="1" y1="14" x2="7" y2="14"></line>
-            <line x1="9" y1="8" x2="15" y2="8"></line>
-            <line x1="17" y1="16" x2="23" y2="16"></line>
-          </svg>
+      ) : sortedJobs.length === 0 ? (
+        <div className="state-card">
+          <SlidersHorizontal size={34} className="state-icon" />
           <h3>No jobs match your filters</h3>
           <p>Try clearing your search or filter selections.</p>
         </div>
       ) : (
-        <div className="table-container">
-          <table>
-            <thead>
-              <tr>
-                <th style={{ width: '5%' }}>
-                  <input 
-                    type="checkbox" 
-                    checked={isAllFilteredSelected}
-                    onChange={(e) => {
-                      const newSet = new Set(selectedJobIndices);
-                      if (e.target.checked) {
-                        filteredJobs.forEach(f => newSet.add(f.originalIndex));
-                      } else {
-                        filteredJobs.forEach(f => newSet.delete(f.originalIndex));
-                      }
-                      setSelectedJobIndices(newSet);
-                    }}
-                    style={{ width: '18px', height: '18px', cursor: 'pointer', accentColor: 'var(--primary)' }}
-                    title="Select All / Deselect All Visible"
-                  />
-                </th>
-                <th style={{ width: '25%' }}>Title & Company</th>
-                <th style={{ width: '15%' }}>Location</th>
-                <th style={{ width: '45%' }}>Description</th>
-                <th style={{ width: '10%' }}>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filteredJobs.map(({ job, originalIndex }) => (
-                <tr key={originalIndex} style={{ background: selectedJobIndices.has(originalIndex) ? 'var(--primary-light)' : '' }}>
-                  <td>
-                    <input type="checkbox" checked={selectedJobIndices.has(originalIndex)} onChange={() => toggleSelection(originalIndex)} style={{ width: '18px', height: '18px', cursor: 'pointer', accentColor: 'var(--primary)' }} />
-                  </td>
-                  <td>
-                    <strong style={{ color: 'var(--primary)', fontSize: '1.05rem', fontFamily: 'Outfit, sans-serif' }}>{job.title}</strong><br />
-                    <span style={{ color: 'var(--foreground-muted)', fontSize: '0.85rem', fontWeight: 500 }}>{job.company}</span><br />
-                    <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.75rem' }}>
-                      <span className="badge badge-primary">{job.source}</span>
-                      {job.posted_time && (
-                        <span className="badge badge-warning" title="Time Posted">{job.posted_time}</span>
-                      )}
+        <div className="results-stack">
+          {sortedJobs.map(({ job, originalIndex }) => {
+            const tags = getTags(job);
+            const workModel = detectWorkModel(job);
+            const locationText = job.location
+              ? workModel && !job.location.toLowerCase().includes(workModel.toLowerCase())
+                ? `${job.location} (${workModel})`
+                : job.location
+              : workModel || "";
+
+            return (
+              <article key={originalIndex} className="job-card">
+                <div className="job-card-top">
+                  <div className="job-title-wrap">
+                    <div className="job-title-row">
+                      <h3 className="job-title">{job.title}</h3>
+                      {job.easy_apply === true && <span className="easy-badge">Easy Apply</span>}
                     </div>
-                  </td>
-                  <td>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', color: 'var(--foreground-muted)' }}>
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>
-                      {job.location}
-                    </div>
-                  </td>
-                  <td>
-                    <p style={{ margin: 0, display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden', color: 'var(--foreground)' }}>{job.description}</p>
-                  </td>
-                  <td>
-                    <div className="table-actions">
-                      {job.application_link && (
-                        <a href={job.application_link} target="_blank" rel="noreferrer" className="btn-secondary" style={{ width: '100%', fontSize: '0.8rem', padding: '0.4rem 0.75rem' }}>Apply</a>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                  </div>
+                  {typeof job.match_score === "number" && (
+                    <span className="match-pill">{job.match_score}% Match</span>
+                  )}
+                </div>
+
+                {(job.company || locationText || job.salary || job.posted_time) && (
+                  <div className="job-meta">
+                    {job.company && <span>{job.company}</span>}
+                    {locationText && (
+                      <>
+                        {job.company && <span className="meta-sep">•</span>}
+                        <span>{locationText}</span>
+                      </>
+                    )}
+                    {job.salary && (
+                      <>
+                        {(job.company || locationText) && <span className="meta-sep">•</span>}
+                        <span>{job.salary}</span>
+                      </>
+                    )}
+                    {job.posted_time && (
+                      <>
+                        {(job.company || locationText || job.salary) && (
+                          <span className="meta-sep">•</span>
+                        )}
+                        <span>{job.posted_time}</span>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {job.description && <p className="job-desc">{job.description}</p>}
+
+                {tags.length > 0 && (
+                  <div className="job-tags">
+                    {tags.map((tag, index) => (
+                      <span key={`${tag}-${index}`} className="tag-pill">
+                        {tag}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                <div className="job-actions">
+                  <label className="job-select">
+                    <input
+                      type="checkbox"
+                      checked={selectedJobIndices.has(originalIndex)}
+                      onChange={() => toggleSelection(originalIndex)}
+                    />
+                    Select
+                  </label>
+
+                  {job.application_link && (
+                    <a
+                      href={job.application_link}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="apply-link"
+                    >
+                      Apply on {siteLabel(job.source) || "site"}
+                      <ExternalLink size={13} />
+                    </a>
+                  )}
+                </div>
+              </article>
+            );
+          })}
         </div>
       )}
-    </>
+    </div>
   );
 }

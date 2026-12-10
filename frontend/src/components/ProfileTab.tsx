@@ -32,7 +32,7 @@ const emptyProfile: ProfileData = {
   latex_template: "",
 };
 
-export default function ProfileTab() {
+export default function ProfileTab({ onSaved }: { onSaved?: () => void }) {
   const [profile, setProfile] = useState<ProfileData>(emptyProfile);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -125,6 +125,7 @@ export default function ProfileTab() {
     try {
       await saveProfileApi(profile);
       setSaveStatus("saved");
+      onSaved?.();
       setTimeout(() => setSaveStatus("idle"), 3000);
     } catch {
       setSaveStatus("error");
@@ -568,7 +569,6 @@ function ResumeStrengthCard({ resumeText }: { resumeText: string }) {
             style={{
               width: `${strength}%`,
               backgroundColor: strengthColor(),
-              boxShadow: `0 0 8px ${strengthColor()}`,
             }}
           />
         </div>

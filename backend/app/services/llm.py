@@ -5,27 +5,67 @@ from langchain_openai import ChatOpenAI
 from langchain_core.prompts import PromptTemplate
 from langchain_core.output_parsers import JsonOutputParser, StrOutputParser
 
-def get_llm():
+def get_llm(temperature: float = 0.2):
     api_key = os.getenv("DEEPSEEK_API_KEY")
     return ChatOpenAI(
         model="deepseek-chat",
         openai_api_key=api_key,
         openai_api_base="https://api.deepseek.com/v1",
-        temperature=0.2
+        temperature=temperature,
     )
+
+def _latex_to_plain_text(text: str) -> str:
+    """Best-effort LaTeX -> plain text for more reliable ATS scoring."""
+    if not text:
+        return ""
+    if "\\documentclass" not in text and "\\begin{" not in text:
+        return text
+    cleaned = re.sub(r"(?m)^%.*$", " ", text)
+    cleaned = re.sub(r"\\(textbf|textit|emph|underline|href|section\*?|subsection\*?|item)\*?(?:\[[^\]]*\])?\{([^{}]*)\}", r" \2 ", cleaned)
+    cleaned = re.sub(r"\\[a-zA-Z]+\*?(?:\[[^\]]*\])?(?:\{([^{}]*)\})?", r" \1 ", cleaned)
+    cleaned = cleaned.replace("\\\\", "\n").replace("&", " ")
+    cleaned = re.sub(r"[{}$^_~#]", " ", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned[:12000]
+
 
 def analyze_resume_match(job_desc: str, resume_text: str) -> dict:
     llm = get_llm()
+    resume_for_scoring = _latex_to_plain_text(resume_text)
     prompt = PromptTemplate(
-        template="You are an expert ATS (Applicant Tracking System) optimizer. Given the following Job Description and the User's Resume, provide a match score from 0 to 100 based on how well the resume matches the job. Also, identify up to 5 critical missing keywords or skills from the job description that are missing in the resume.\n\nJob Description:\n{job_desc}\n\nResume:\n{resume}\n\nReturn ONLY a valid JSON object with the keys 'score' (an integer) and 'missing_keywords' (a comma-separated string).",
+        template="""You are a strict ATS (Applicant Tracking System) evaluator. Score how well the resume matches the job description.
+
+Scoring rubric (total 100):
+- Core skills/tools match (40): how many required JD skills/tools appear clearly in the resume.
+- Relevant experience & responsibilities match (30): how well the resume evidence matches the role's duties.
+- Role/title/domain alignment (15): seniority, domain, and role fit.
+- Keywords & ATS readiness (15): presence of important JD keywords/phrasing.
+
+Be consistent and evidence-based. Do not reward vague claims.
+
+Job Description:
+{job_desc}
+
+Resume:
+{resume}
+
+Return ONLY a valid JSON object with keys:
+- score: integer 0-100
+- missing_keywords: comma-separated string of the 8 most important missing JD keywords/skills/phrases (highest impact first)""",
         input_variables=["job_desc", "resume"]
     )
     chain = prompt | llm | JsonOutputParser()
     try:
-        result = chain.invoke({"job_desc": job_desc, "resume": resume_text})
+        result = chain.invoke({"job_desc": job_desc, "resume": resume_for_scoring})
+        score = result.get("score", 0)
+        try:
+            score = int(round(float(score)))
+        except Exception:
+            score = 0
+        score = max(0, min(100, score))
         return {
-            "score": result.get("score", 0),
-            "missing_keywords": result.get("missing_keywords", "")
+            "score": score,
+            "missing_keywords": result.get("missing_keywords", "") or "",
         }
     except Exception as e:
         print(f"Error analyzing resume: {e}")
@@ -88,33 +128,47 @@ def tailor_latex_resume(
     company: str,
     job_description: str,
     resume_text: str = "",
+    missing_keywords: str = "",
 ) -> str:
     """Rewrite the candidate's LaTeX resume to align with a specific job description.
 
-    The model edits only content (summary, skills, bullets) and must keep the
+    The model edits content (summary, skills, bullets) and must keep the
     document compilable. It must not fabricate employers, dates or degrees.
     """
-    llm = get_llm()
+    llm = get_llm(temperature=0.4)
     prompt = PromptTemplate(
-        template=r"""You are an expert resume editor and LaTeX specialist. Tailor the candidate's existing LaTeX resume to a specific job description so it matches more ATS keywords, while staying 100% truthful.
+        template=r"""You are an elite ATS resume optimizer and LaTeX specialist. Tailor the candidate's existing LaTeX resume for a specific job description with one goal: maximize ATS keyword match and recruiter relevance while remaining 100% truthful.
+
+TARGET OUTCOME:
+- The tailored resume should score 75%+ ATS match against this job description.
+- Aggressively mirror the JD's exact terminology, skill names, tools, and action verbs wherever they truthfully apply to the candidate.
+- Prioritize the missing/important keywords listed below.
 
 STRICT RULES:
 1. Return ONLY the complete, compilable LaTeX document. No markdown fences, no commentary.
-2. Preserve the ENTIRE preamble exactly (documentclass, every \usepackage, \definecolor, \newcommand, \titleformat, \titlespacing, \setlist, geometry, etc.). Do NOT change fonts, margins, packages, or macros.
-3. Edit only the CONTENT: Summary, Technical Skills, Experience bullets, Projects bullets. Keep the same sections and entries. Do not invent employers, job titles, dates, degrees, certifications, metrics, or whole new projects.
-4. Rewrite the Summary to target the role "{job_title}" at "{company}", leading with the strongest JD-relevant skills that the candidate genuinely has.
-5. Reorder and expand the Technical Skills lines so JD-relevant technologies come first. You may add a synonym or closely related tool ONLY when clearly supported by the candidate's existing experience (e.g. JD says "REST APIs" and resume already has FastAPI/Django). Never invent a technology the candidate has no basis for.
-6. Rewrite existing experience/project bullets to naturally include the job description's important keywords, action verbs and terminology, preserving all original facts and metrics.
-7. Leave contact details, links and the certificate unchanged.
-8. Escape LaTeX special characters in any new text (\&, \%, \$, \#, \_, \textasciitilde{{}}, \textbackslash{{}}).
-9. Keep using \textbf{{}}, \textit{{}}, and \% exactly like the original. The output must compile with pdflatex.
-10. Keep the resume length the SAME as the original and make it fit on ONE page. Do NOT add new bullet points or sections; rephrase/replace existing lines concisely instead of lengthening them.
+2. Preserve the ENTIRE preamble exactly (documentclass, every \usepackage, \definecolor, \newcommand, \titleformat, \titlespacing, \setlist, geometry, etc.). Do NOT remove or rename packages/macros.
+3. Do NOT invent employers, job titles, dates, degrees, certifications, awards, or fake metrics. Do NOT fabricate projects that do not exist in the original resume.
+4. You MAY rewrite, reorder, expand, or replace existing content to surface JD-relevant truth:
+   - Rewrite the Summary to be laser-targeted to "{job_title}" at "{company}", using the JD's most important keywords that match the candidate's real background.
+   - Rebuild Technical Skills so JD-relevant skills appear first. Group/rename lines to match JD categories when useful. Include exact JD keyword forms (e.g. "REST APIs", "CI/CD", "PostgreSQL") when supported by the candidate's experience or adjacent tools already present.
+   - Rewrite experience/project bullets to include JD keywords, responsibilities, and impact language. Keep facts true; rephrase aggressively.
+   - You may replace weak bullets with stronger JD-aligned bullets grounded in the same role/project.
+   - You may add at most 1-2 bullets total across the whole resume ONLY when directly supported by existing experience/stack.
+   - You may add a skill/keyword to Skills if it is a truthful synonym or directly adjacent to evidence in the resume (e.g. REST APIs from FastAPI/Django work, GitHub Actions from CI/CD, SQL from PostgreSQL, Agile collaboration from team delivery). Do NOT add unrelated technologies.
+5. Cover as many of these missing/important JD keywords as truthfully possible: {missing_keywords}
+6. Keep contact details, links, and certificate unchanged unless a small formatting fix is required for LaTeX safety.
+7. Escape LaTeX special characters in any new text (\&, \%, \$, \#, \_, \textasciitilde{{}}, \textbackslash{{}}). Do not break braces.
+8. Keep using \textbf{{}}, \textit{{}}, and \% exactly like the original. The output must compile with pdflatex.
+9. Keep the resume to ONE page. Be concise; tighten wording instead of inflating length.
 
 JOB TITLE: {job_title}
 COMPANY: {company}
 
 JOB DESCRIPTION:
 {job_description}
+
+MISSING / IMPORTANT KEYWORDS TO COVER:
+{missing_keywords}
 
 CANDIDATE RESUME (plain text, reference only):
 {resume_text}
@@ -123,7 +177,7 @@ ORIGINAL LATEX RESUME:
 {latex_template}
 
 Return the complete tailored LaTeX document now:""",
-        input_variables=["job_title", "company", "job_description", "resume_text", "latex_template"],
+        input_variables=["job_title", "company", "job_description", "resume_text", "latex_template", "missing_keywords"],
     )
     chain = prompt | llm | StrOutputParser()
     result = chain.invoke({
@@ -132,6 +186,7 @@ Return the complete tailored LaTeX document now:""",
         "job_description": job_description or "",
         "resume_text": resume_text or "",
         "latex_template": latex_template,
+        "missing_keywords": missing_keywords or "None provided - infer the most important keywords from the job description.",
     })
 
     cleaned = _strip_code_fences(result)

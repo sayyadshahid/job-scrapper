@@ -8,6 +8,7 @@ export interface PureScrapeRequest {
   remote_only?: boolean;
   platforms?: string[];
   max_results?: number;
+  date_posted?: string;
 }
 
 export interface PureJob {
@@ -20,8 +21,10 @@ export interface PureJob {
   tags: string[];
   posted_date?: string;
   platform: string;
-  source_type: 'api' | 'rss' | 'html';
+  source_type: 'api' | 'rss' | 'html' | 'search';
   scraped_at: string;
+  contact_email?: string | null;
+  contact_phone?: string | null;
 }
 
 export interface PureScrapeResponse {

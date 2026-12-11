@@ -5,6 +5,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel
 
 from app.services.pure_scraper import PureScraper
+from app.services.scraper import parse_posted_time_to_days
 
 logger = logging.getLogger(__name__)
 
@@ -17,6 +18,7 @@ class PureScraperRequest(BaseModel):
     remote_only: bool = False
     platforms: list[str] = []
     max_results: int = 50
+    date_posted: str = "Any"
 
 
 class PureScraperResponse(BaseModel):
@@ -37,6 +39,29 @@ async def scrape_pure(request: PureScraperRequest):
     )
     platform_list = request.platforms if request.platforms else None
     jobs, errors = await scraper.scrape_all(platforms=platform_list)
+
+    if request.date_posted and request.date_posted != "Any":
+        max_days = {
+            "Past 12 hours": 0.5,
+            "Past 24 hours": 1,
+            "Past week": 7,
+            "Past month": 30,
+        }.get(request.date_posted)
+        if max_days is None:
+            dp = request.date_posted.lower()
+            if "12 hour" in dp:
+                max_days = 0.5
+            elif "24 hour" in dp:
+                max_days = 1.0
+            elif "week" in dp:
+                max_days = 7.0
+            elif "month" in dp:
+                max_days = 30.0
+        if max_days is not None:
+            jobs = [
+                j for j in jobs
+                if parse_posted_time_to_days(j.get("posted_date", "")) <= max_days
+            ]
 
     jobs.sort(key=lambda j: j.get("posted_date", ""), reverse=True)
     jobs = jobs[: request.max_results]

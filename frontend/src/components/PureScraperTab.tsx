@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { pureScraperApi, PureJob, PureScrapeResponse, PlatformInfo } from "../services/pureScraperApi";
+import { fetchProfile, saveJobs } from "../services/api";
 import { exportJobsToFormat } from "../utils/export";
 
 const STATUS_MESSAGES: Record<string, string> = {
@@ -16,11 +17,12 @@ const STATUS_MESSAGES: Record<string, string> = {
   themuse: "Fetching The Muse...",
 };
 
-export default function PureScraperTab() {
+export default function PureScraperTab({ onSaved }: { onSaved?: () => void }) {
   const [keywords, setKeywords] = useState<string[]>([]);
   const [keywordInput, setKeywordInput] = useState("");
   const [location, setLocation] = useState("");
   const [remoteOnly, setRemoteOnly] = useState(false);
+  const [datePosted, setDatePosted] = useState("Any");
   const [selectedPlatforms, setSelectedPlatforms] = useState<string[]>([]);
   const [platforms, setPlatforms] = useState<PlatformInfo[]>([]);
   const [maxResults, setMaxResults] = useState(50);
@@ -32,6 +34,9 @@ export default function PureScraperTab() {
   const [filterText, setFilterText] = useState("");
   const [showErrors, setShowErrors] = useState(false);
   const [keywordError, setKeywordError] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveNotice, setSaveNotice] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [autoFillState, setAutoFillState] = useState<"idle" | "loading" | "success" | "empty" | "error">("idle");
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
@@ -98,6 +103,52 @@ export default function PureScraperTab() {
     setSelectedPlatforms([]);
   };
 
+  const handleAutoFill = async () => {
+    setAutoFillState("loading");
+    try {
+      let data: any = null;
+      try {
+        const cached = window.localStorage.getItem("jobscraper_profile");
+        if (cached) data = JSON.parse(cached);
+      } catch {
+        data = null;
+      }
+
+      if (!data || (!data.skills && !data.title && !data.location)) {
+        data = await fetchProfile();
+      }
+
+      if (!data || (!data.skills && !data.title && !data.location)) {
+        setAutoFillState("empty");
+        return;
+      }
+
+      const nextKeywords: string[] = [];
+      const add = (value: string) => {
+        const v = value.trim();
+        if (v && !nextKeywords.some((k) => k.toLowerCase() === v.toLowerCase())) nextKeywords.push(v);
+      };
+
+      if (data.title) add(String(data.title));
+      if (data.skills) {
+        String(data.skills)
+          .split(/[,/\n]+/)
+          .map((s: string) => s.trim())
+          .filter(Boolean)
+          .slice(0, 5)
+          .forEach(add);
+      }
+
+      if (nextKeywords.length > 0) setKeywords(nextKeywords);
+      if (data.location) setLocation(String(data.location));
+      setKeywordError(false);
+      setAutoFillState("success");
+    } catch (err) {
+      console.error(err);
+      setAutoFillState("error");
+    }
+  };
+
   const startStatusPolling = () => {
     let idx = 0;
     const keys = Object.keys(STATUS_MESSAGES);
@@ -127,6 +178,7 @@ export default function PureScraperTab() {
     setResults([]);
     setMeta(null);
     setShowErrors(false);
+    setSaveNotice(null);
     startStatusPolling();
 
     try {
@@ -136,6 +188,7 @@ export default function PureScraperTab() {
         remote_only: remoteOnly,
         platforms: selectedPlatforms.length === platforms.length ? [] : selectedPlatforms,
         max_results: maxResults,
+        date_posted: datePosted,
       });
       setResults(res.data.jobs);
       setMeta(res.data);
@@ -171,6 +224,65 @@ export default function PureScraperTab() {
       return a.job_type.localeCompare(b.job_type);
     });
 
+  const buildSessionName = () => {
+    const kw = keywords.length > 0 ? keywords.join(", ") : "jobs";
+    const loc = location.trim() || "Any location";
+    // Matches HistoryTab's session-name parser: "{role} in {location} ({platform}) - {date}"
+    return `Pure Scraper: ${kw} in ${loc} (Pure Scraper) - ${new Date().toLocaleString()}`;
+  };
+
+  const handleSaveAll = async () => {
+    const toSave = filteredAndSorted;
+    if (toSave.length === 0) return;
+
+    setIsSaving(true);
+    setSaveNotice(null);
+    try {
+      const mapped = toSave.map((j) => {
+        const description = [
+          j.title ? `Title: ${j.title}` : "",
+          j.company ? `Company: ${j.company}` : "",
+          j.location ? `Location: ${j.location}` : "",
+          j.job_type ? `Job type: ${j.job_type}` : "",
+          j.salary ? `Salary: ${j.salary}` : "",
+          j.tags?.length ? `Skills/Tags: ${j.tags.join(", ")}` : "",
+        ]
+          .filter(Boolean)
+          .join("\n");
+
+        const contactParts = [
+          j.contact_email ? `Email: ${j.contact_email}` : "",
+          j.contact_phone ? `Phone: ${j.contact_phone}` : "",
+        ].filter(Boolean);
+
+        return {
+          title: j.title,
+          company: j.company || "",
+          location: j.location || "",
+          salary: j.salary || "",
+          description,
+          application_link: j.url || "",
+          source: j.platform || "pure-scraper",
+          posted_time: j.posted_date || "",
+          contact_info: contactParts.join("\n"),
+          contact_email: j.contact_email || "",
+          contact_phone: j.contact_phone || "",
+          contact_website: "",
+        };
+      });
+
+      const sessionName = buildSessionName();
+      await saveJobs(mapped, sessionName, true);
+      setSaveNotice({ type: "success", text: `Saved ${mapped.length} job${mapped.length === 1 ? "" : "s"} to History (${sessionName}).` });
+      onSaved?.();
+    } catch (err: any) {
+      const message = err?.response?.data?.detail || err?.message || "Failed to save jobs.";
+      setSaveNotice({ type: "error", text: String(message) });
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
   const handleExport = (format: "csv" | "xlsx") => {
     const mapped = results.map((j) => ({
       title: j.title,
@@ -179,13 +291,13 @@ export default function PureScraperTab() {
       source: j.platform,
       posted_time: j.posted_date,
       application_link: j.url,
-      description: "",
+      description: j.tags?.length ? `Tags: ${j.tags.join(", ")}` : "",
       match_score: undefined,
       missing_keywords: "",
-      contact_email: "",
-      contact_phone: "",
+      contact_email: j.contact_email || "",
+      contact_phone: j.contact_phone || "",
       contact_website: "",
-      contact_info: "",
+      contact_info: [j.contact_email ? `Email: ${j.contact_email}` : "", j.contact_phone ? `Phone: ${j.contact_phone}` : ""].filter(Boolean).join("\n"),
       created_at: "",
       salary: j.salary,
       job_type: j.job_type,
@@ -228,7 +340,19 @@ export default function PureScraperTab() {
       <div className="profile-card" style={{ marginBottom: "1.5rem" }}>
         <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
           <div className="form-group">
-            <label>Keywords</label>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.75rem", marginBottom: "0.35rem" }}>
+              <label style={{ margin: 0 }}>Keywords</label>
+              <button
+                type="button"
+                onClick={handleAutoFill}
+                disabled={autoFillState === "loading"}
+                className="btn-secondary"
+                style={{ padding: "0.35rem 0.75rem", fontSize: "0.8rem" }}
+                title="Fill keywords and location from your saved resume"
+              >
+                {autoFillState === "loading" ? "Reading..." : "Auto-fill from Resume"}
+              </button>
+            </div>
             <div style={{
               display: "flex", flexWrap: "wrap", gap: "0.5rem",
               padding: "0.5rem", border: "1px solid var(--border)",
@@ -260,10 +384,25 @@ export default function PureScraperTab() {
                 }}
               />
             </div>
+            {autoFillState === "success" && (
+              <span style={{ color: "var(--success, #6ee7b7)", fontSize: "0.82rem", marginTop: "0.4rem", display: "block" }}>
+                Filled keywords and location from your resume.
+              </span>
+            )}
+            {autoFillState === "empty" && (
+              <span style={{ color: "var(--foreground-muted)", fontSize: "0.82rem", marginTop: "0.4rem", display: "block" }}>
+                No resume found. Upload and save one in the Profile tab first.
+              </span>
+            )}
+            {autoFillState === "error" && (
+              <span style={{ color: "#f87171", fontSize: "0.82rem", marginTop: "0.4rem", display: "block" }}>
+                Could not load your profile. Please try again.
+              </span>
+            )}
           </div>
 
           <div style={{ display: "flex", gap: "1rem", flexWrap: "wrap" }}>
-            <div className="form-group" style={{ flex: "1 1 250px" }}>
+            <div className="form-group" style={{ flex: "1 1 220px" }}>
               <label>Location</label>
               <input
                 type="text"
@@ -271,6 +410,16 @@ export default function PureScraperTab() {
                 onChange={(e) => setLocation(e.target.value)}
                 placeholder="e.g. Netherlands (optional)"
               />
+            </div>
+            <div className="form-group" style={{ flex: "0 1 180px" }}>
+              <label>Date Posted</label>
+              <select value={datePosted} onChange={(e) => setDatePosted(e.target.value)}>
+                <option value="Any">Any time</option>
+                <option value="Past 12 hours">Past 12 hours</option>
+                <option value="Past 24 hours">Past 24 hours</option>
+                <option value="Past week">Past week</option>
+                <option value="Past month">Past month</option>
+              </select>
             </div>
             <div className="form-group" style={{ display: "flex", alignItems: "flex-end", paddingBottom: "0.35rem" }}>
               <label style={{ display: "flex", alignItems: "center", gap: "0.5rem", cursor: "pointer", marginBottom: 0, fontWeight: "normal" }}>
@@ -411,7 +560,17 @@ export default function PureScraperTab() {
             &nbsp;|&nbsp; {meta.duration_seconds}s
             &nbsp;|&nbsp; {meta.platforms_scraped.length} platform(s)
           </span>
-          <div style={{ display: "flex", gap: "0.5rem" }}>
+          <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+            <button
+              type="button"
+              className="btn-primary"
+              style={{ padding: "0.5rem 1rem", fontSize: "0.85rem" }}
+              onClick={handleSaveAll}
+              disabled={isSaving || filteredAndSorted.length === 0}
+              title="Save the currently listed jobs to History"
+            >
+              {isSaving ? "Saving..." : `Save ${filteredAndSorted.length === results.length ? "All" : filteredAndSorted.length} to History`}
+            </button>
             <button
               type="button"
               className="btn-secondary"
@@ -429,6 +588,20 @@ export default function PureScraperTab() {
               Export Excel
             </button>
           </div>
+        </div>
+      )}
+
+      {saveNotice && (
+        <div style={{
+          marginBottom: "1rem",
+          padding: "0.75rem 1rem",
+          borderRadius: "var(--radius-md)",
+          border: `1px solid ${saveNotice.type === "success" ? "rgba(16,185,129,0.35)" : "rgba(239,68,68,0.35)"}`,
+          background: saveNotice.type === "success" ? "rgba(16,185,129,0.1)" : "rgba(239,68,68,0.1)",
+          color: saveNotice.type === "success" ? "#6ee7b7" : "#fca5a5",
+          fontSize: "0.875rem",
+        }}>
+          {saveNotice.text}
         </div>
       )}
 
@@ -546,7 +719,7 @@ export default function PureScraperTab() {
                       </span>
                       {job.posted_date && (
                         <span className="badge badge-warning" style={{ fontSize: "0.75rem" }}>
-                          {job.posted_date}
+                          Posted: {job.posted_date}
                         </span>
                       )}
                     </div>
@@ -560,6 +733,20 @@ export default function PureScraperTab() {
                         {job.tags.length > 8 && (
                           <span style={{ fontSize: "0.75rem", color: "var(--foreground-muted)" }}>
                             +{job.tags.length - 8} more
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    {(job.contact_email || job.contact_phone) && (
+                      <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap", marginTop: "0.5rem", fontSize: "0.8rem", color: "var(--foreground-muted)" }}>
+                        {job.contact_email && (
+                          <span title={job.contact_email}>
+                            <strong style={{ color: "var(--foreground)" }}>Email:</strong> {job.contact_email}
+                          </span>
+                        )}
+                        {job.contact_phone && (
+                          <span title={job.contact_phone}>
+                            <strong style={{ color: "var(--foreground)" }}>Phone:</strong> {job.contact_phone}
                           </span>
                         )}
                       </div>

@@ -49,6 +49,7 @@ class JobResponse(JobSchema):
 class SaveJobsRequest(BaseModel):
     jobs: List[JobCreate]
     session_name: str
+    skip_enrichment: bool = False
 
 class ProfileSchema(BaseModel):
     resume_text: str = ""

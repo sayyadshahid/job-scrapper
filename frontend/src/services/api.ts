@@ -48,8 +48,12 @@ export const scrapeJobs = async (payload: any) => {
   return res.data;
 };
 
-export const saveJobs = async (jobsToSave: any[], sessionName: string) => {
-  const res = await api.post('/api/jobs/save', { jobs: jobsToSave, session_name: sessionName });
+export const saveJobs = async (jobsToSave: any[], sessionName: string, skipEnrichment = false) => {
+  const res = await api.post('/api/jobs/save', {
+    jobs: jobsToSave,
+    session_name: sessionName,
+    skip_enrichment: skipEnrichment,
+  });
   return res.data;
 };
 

@@ -239,6 +239,7 @@ export default function ScraperCriteria({ onSearch, loading }: ScraperCriteriaPr
                 onChange={(e) => setDatePosted(e.target.value)}
               >
                 <option value="Any">Any time</option>
+                <option value="Past 12 hours">Past 12 hours</option>
                 <option value="Past 24 hours">Past 24 hours</option>
                 <option value="Past week">Past week</option>
                 <option value="Past month">Past month</option>

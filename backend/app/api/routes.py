@@ -194,38 +194,42 @@ async def parse_resume_file(file: UploadFile = File(...)):
 @router.post("/api/jobs/save", response_model=List[schemas.JobResponse])
 def save_jobs(request: schemas.SaveJobsRequest, db: Session = Depends(get_db)):
     saved_jobs = []
-    
+
     # Check if we have a resume for scoring
     profile = db.query(models.UserProfile).first()
     resume_text = profile.resume_text if profile and profile.resume_text else ""
 
     for job_data in request.jobs:
         job_data.session_name = request.session_name
-        
-        # Scrape Contact Info
-        if job_data.application_link and job_data.application_link.startswith("http"):
+
+        if not request.skip_enrichment:
+            # Scrape Contact Info
+            if job_data.application_link and job_data.application_link.startswith("http"):
+                try:
+                    contact_data = scraper.scrape_contact_info(job_data.application_link, job_data.company)
+                    job_data.contact_email = contact_data.get("email")
+                    job_data.contact_phone = contact_data.get("phone")
+                    job_data.contact_website = contact_data.get("website")
+                    # Construct fallback text for contact_info column for backwards compatibility
+                    info_parts = []
+                    if job_data.contact_email:
+                        info_parts.append(f"Email: {job_data.contact_email}")
+                    if job_data.contact_phone:
+                        info_parts.append(f"Phone: {job_data.contact_phone}")
+                    if job_data.contact_website:
+                        info_parts.append(f"Website: {job_data.contact_website}")
+                    job_data.contact_info = "\n".join(info_parts) if info_parts else "No contact information available."
+                except Exception as e:
+                    print(f"Failed to scrape contact info for {job_data.application_link}: {e}")
+
+        # Analyze Match (runs even when contact scraping is skipped)
+        if resume_text and job_data.description and job_data.match_score is None:
             try:
-                contact_data = scraper.scrape_contact_info(job_data.application_link, job_data.company)
-                job_data.contact_email = contact_data.get("email")
-                job_data.contact_phone = contact_data.get("phone")
-                job_data.contact_website = contact_data.get("website")
-                # Construct fallback text for contact_info column for backwards compatibility
-                info_parts = []
-                if job_data.contact_email:
-                    info_parts.append(f"Email: {job_data.contact_email}")
-                if job_data.contact_phone:
-                    info_parts.append(f"Phone: {job_data.contact_phone}")
-                if job_data.contact_website:
-                    info_parts.append(f"Website: {job_data.contact_website}")
-                job_data.contact_info = "\n".join(info_parts) if info_parts else "No contact information available."
+                match_results = llm.analyze_resume_match(job_data.description, resume_text)
+                job_data.match_score = match_results.get("score")
+                job_data.missing_keywords = match_results.get("missing_keywords")
             except Exception as e:
-                print(f"Failed to scrape contact info for {job_data.application_link}: {e}")
-                
-        # Analyze Match
-        if resume_text and job_data.description:
-            match_results = llm.analyze_resume_match(job_data.description, resume_text)
-            job_data.match_score = match_results.get("score")
-            job_data.missing_keywords = match_results.get("missing_keywords")
+                print(f"Failed to analyze match for {job_data.title}: {e}")
 
         db_job = models.Job(**job_data.model_dump())
         db.add(db_job)
@@ -286,6 +290,18 @@ def tailor_resume(job_id: int, db: Session = Depends(get_db)):
 
     resume_text = _sanitize_text(profile.resume_text or "") if profile else ""
 
+    missing_keywords = _sanitize_text(job.missing_keywords or "")
+    if not missing_keywords and resume_text:
+        try:
+            current_match = llm.analyze_resume_match(jd, resume_text)
+            missing_keywords = _sanitize_text(str(current_match.get("missing_keywords", "") or ""))
+            if job.match_score is None and current_match.get("score") is not None:
+                job.match_score = current_match.get("score")
+                job.missing_keywords = missing_keywords
+                db.commit()
+        except Exception as e:
+            print(f"Pre-tailor match analysis failed: {e}")
+
     try:
         tailored = llm.tailor_latex_resume(
             latex_template=latex_template,
@@ -293,6 +309,7 @@ def tailor_resume(job_id: int, db: Session = Depends(get_db)):
             company=job.company or "",
             job_description=jd,
             resume_text=resume_text,
+            missing_keywords=missing_keywords,
         )
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"AI tailoring failed: {e}")
@@ -303,6 +320,30 @@ def tailor_resume(job_id: int, db: Session = Depends(get_db)):
         match = llm.analyze_resume_match(jd, tailored)
         ats_score = str(match.get("score", ""))
         ats_missing = str(match.get("missing_keywords", ""))
+
+        # Second pass if the result is still weak: re-tailor using the remaining gaps.
+        try:
+            score_num = int(float(ats_score)) if ats_score != "" else 0
+        except Exception:
+            score_num = 0
+        if score_num < 70 and ats_missing:
+            try:
+                tailored2 = llm.tailor_latex_resume(
+                    latex_template=tailored,
+                    job_title=job.title or "",
+                    company=job.company or "",
+                    job_description=jd,
+                    resume_text=resume_text,
+                    missing_keywords=ats_missing,
+                )
+                match2 = llm.analyze_resume_match(jd, tailored2)
+                score2 = int(round(float(match2.get("score", 0) or 0)))
+                if score2 >= score_num:
+                    tailored = tailored2
+                    ats_score = str(score2)
+                    ats_missing = str(match2.get("missing_keywords", "") or "")
+            except Exception as e:
+                print(f"Second-pass tailoring failed, keeping first pass: {e}")
     except Exception as e:
         print(f"ATS re-score failed: {e}")
 

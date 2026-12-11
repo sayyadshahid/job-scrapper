@@ -197,7 +197,7 @@ export default function Home() {
         <ProfileTab onSaved={refreshProfileName} />
       ) : (
         <div className="workspace single">
-          <PureScraperTab />
+          <PureScraperTab onSaved={refreshSavedCount} />
         </div>
       )}
     </div>

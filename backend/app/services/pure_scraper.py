@@ -97,7 +97,14 @@ class PureScraper:
                 raise
 
         raw_jobs = self._parse_api_response(platform, data)
-        return [self._normalize_job(j, platform) for j in raw_jobs if self._keyword_match(j)]
+        jobs = []
+        for j in raw_jobs:
+            if not self._keyword_match(j):
+                continue
+            normalized = self._normalize_job(j, platform)
+            self._attach_contacts(normalized, j)
+            jobs.append(normalized)
+        return jobs
 
     async def _scrape_rss(self, platform: str) -> list[dict]:
         import feedparser
@@ -113,7 +120,14 @@ class PureScraper:
             logger.warning(f"[{platform}] RSS parse error: {feed.bozo_exception}")
 
         raw_jobs = self._parse_rss_entries(platform, feed.entries)
-        return [self._normalize_job(j, platform) for j in raw_jobs if self._keyword_match(j)]
+        jobs = []
+        for j in raw_jobs:
+            if not self._keyword_match(j):
+                continue
+            normalized = self._normalize_job(j, platform)
+            self._attach_contacts(normalized, j)
+            jobs.append(normalized)
+        return jobs
 
     async def _scrape_html(self, platform: str) -> list[dict]:
         url = self._build_url(platform)
@@ -131,7 +145,14 @@ class PureScraper:
             return []
 
         raw_jobs = self._parse_html(platform, html)
-        return [self._normalize_job(j, platform) for j in raw_jobs if self._keyword_match(j)]
+        jobs = []
+        for j in raw_jobs:
+            if not self._keyword_match(j):
+                continue
+            normalized = self._normalize_job(j, platform)
+            self._attach_contacts(normalized, j)
+            jobs.append(normalized)
+        return jobs
 
     @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=2, max=10))
     async def _fetch_api(self, url: str) -> dict | list:
@@ -184,9 +205,10 @@ class PureScraper:
                     for r in results:
                         job = self._parse_search_result(r)
                         if job and self._keyword_match(job):
-                            parsed.append(
-                                self._normalize_job(job, "duckduckgo")
-                            )
+                            normalized = self._normalize_job(job, "duckduckgo")
+                            # search snippets may include contact hints
+                            self._attach_contacts(normalized, {**job, "snippet": r.get("body", "") or r.get("snippet", "")})
+                            parsed.append(normalized)
                     logger.info(f"[search-agent] '{query[:60]}' -> {len(parsed)} jobs")
                     return parsed
                 except Exception as e:
@@ -505,6 +527,52 @@ class PureScraper:
     def _text_or(self, parent, selector: str) -> str:
         el = parent.select_one(selector)
         return el.get_text(strip=True) if el else ""
+
+    def _extract_contacts(self, *texts: str) -> dict:
+        combined = "\n".join(str(t) for t in texts if t)
+        if not combined:
+            return {"contact_email": None, "contact_phone": None}
+
+        email = None
+        emails = re.findall(r"[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}", combined)
+        for e in emails:
+            local = e.lower()
+            if any(x in local for x in ["example.com", "noreply", "no-reply", "donotreply", "sentry", "cloudflare", "privacy@", "support@"]):
+                continue
+            email = e
+            break
+
+        phone = None
+        phones = re.findall(r"(?:\+\d{1,3}[\s\-.]?)?(?:\(?\d{2,4}\)?[\s\-.]?)\d{3,4}[\s\-.]?\d{3,4}", combined)
+        for p in phones:
+            digits = re.sub(r"\D", "", p)
+            if 8 <= len(digits) <= 15:
+                phone = p.strip()
+                break
+
+        return {"contact_email": email, "contact_phone": phone}
+
+    def _attach_contacts(self, normalized: dict, raw: dict) -> None:
+        text_sources = [
+            raw.get("description"),
+            raw.get("jobDescription"),
+            raw.get("content"),
+            raw.get("contents"),
+            raw.get("summary"),
+            raw.get("snippet"),
+            raw.get("body"),
+            raw.get("company_url"),
+            raw.get("url"),
+            normalized.get("url"),
+        ]
+        contacts = self._extract_contacts(*[t for t in text_sources if t])
+        normalized.setdefault("contact_email", contacts["contact_email"])
+        normalized.setdefault("contact_phone", contacts["contact_phone"])
+        # don't overwrite if already set
+        if not normalized.get("contact_email"):
+            normalized["contact_email"] = contacts["contact_email"]
+        if not normalized.get("contact_phone"):
+            normalized["contact_phone"] = contacts["contact_phone"]
 
     def _normalize_job(self, raw: dict, platform: str) -> dict:
         method_map = {"remoteok": "api", "remotive": "api", "arbeitnow": "api",

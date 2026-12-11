@@ -147,7 +147,12 @@ def parse_posted_time_to_days(posted_time_str: str) -> float:
         pass
         
     # Check for relative keywords
-    if any(k in s for k in ["today", "hour", "minute", "second", "now", "just now"]):
+    if any(k in s for k in ["today", "minute", "second", "now", "just now"]):
+        return 0.0
+    if "hour" in s:
+        numbers = [int(n) for n in re.findall(r'\d+', s)]
+        if numbers:
+            return max(0.0, numbers[0] / 24.0)
         return 0.0
     if "yesterday" in s:
         return 1.0
@@ -181,11 +186,14 @@ def filter_jobs_by_date(jobs: list, date_posted: str, strict_date_filter: bool =
         
     filtered = []
     max_days = 999.0
-    if "24 hours" in date_posted.lower():
+    dp = date_posted.lower()
+    if "12 hour" in dp:
+        max_days = 0.5
+    elif "24 hour" in dp:
         max_days = 1.0
-    elif "week" in date_posted.lower():
+    elif "week" in dp:
         max_days = 7.0
-    elif "month" in date_posted.lower():
+    elif "month" in dp:
         max_days = 30.0
         
     for job in jobs:

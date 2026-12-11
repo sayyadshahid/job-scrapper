@@ -517,14 +517,34 @@ export default function HistoryTab({
                               {locationText || null}
                             </td>
                             <td>
-                              {typeof job.match_score === "number" ? (
-                                <span
-                                  className={`match-pill ${
-                                    job.match_score >= 85 ? "" : "muted"
-                                  }`}
-                                >
-                                  {job.match_score}%
-                                </span>
+                              {typeof job.match_score === "number" || tailoredResult?.score != null ? (
+                                <div style={{ display: "flex", alignItems: "center", gap: "0.4rem", flexWrap: "wrap" }}>
+                                  {typeof job.match_score === "number" ? (
+                                    <span
+                                      className={`match-pill ${
+                                        job.match_score >= 85 ? "" : "muted"
+                                      }`}
+                                      title="Current match score"
+                                    >
+                                      {job.match_score}%
+                                    </span>
+                                  ) : (
+                                    <span style={{ color: "var(--foreground-muted)", fontSize: "0.82rem" }}>—</span>
+                                  )}
+                                  {tailoredResult?.score != null && (
+                                    <>
+                                      <span style={{ color: "var(--foreground-muted)", fontSize: "0.82rem" }}>→</span>
+                                      <span
+                                        className={`match-pill ${tailoredResult.score >= 85 ? "" : "muted"}`}
+                                        title="Match score after tailoring"
+                                        style={{ borderColor: "rgba(16,185,129,0.45)" }}
+                                      >
+                                        {tailoredResult.score}%
+                                      </span>
+                                      <span style={{ fontSize: "0.72rem", color: "var(--foreground-muted)" }}>tailored</span>
+                                    </>
+                                  )}
+                                </div>
                               ) : null}
                             </td>
                             <td>
@@ -617,19 +637,22 @@ export default function HistoryTab({
                                         <strong
                                           style={{
                                             display: "block",
-                                            marginBottom: "0.25rem",
+                                            marginBottom: "0.35rem",
                                           }}
                                         >
-                                          Tailored Resume
+                                          Tailored Resume Match Score
                                         </strong>
-                                        {tailoredResult.score !== null && (
-                                          <div>
-                                            New ATS Score:{" "}
-                                            <strong>{tailoredResult.score}%</strong>
-                                          </div>
-                                        )}
+                                        <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
+                                          <span>
+                                            Current: <strong>{typeof job.match_score === "number" ? `${job.match_score}%` : "N/A"}</strong>
+                                          </span>
+                                          <span style={{ color: "var(--foreground-muted)" }}>→</span>
+                                          <span>
+                                            After tailoring: <strong>{tailoredResult.score !== null ? `${tailoredResult.score}%` : "N/A"}</strong>
+                                          </span>
+                                        </div>
                                         {tailoredResult.missing && (
-                                          <div style={{ marginTop: "0.2rem" }}>
+                                          <div style={{ marginTop: "0.35rem" }}>
                                             Still missing: {tailoredResult.missing}
                                           </div>
                                         )}

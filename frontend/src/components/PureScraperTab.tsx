@@ -37,6 +37,8 @@ export default function PureScraperTab({ onSaved }: { onSaved?: () => void }) {
   const [isSaving, setIsSaving] = useState(false);
   const [saveNotice, setSaveNotice] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [autoFillState, setAutoFillState] = useState<"idle" | "loading" | "success" | "empty" | "error">("idle");
+  const [descriptionModal, setDescriptionModal] = useState<{ title: string; company?: string; description: string } | null>(null);
+  const [copied, setCopied] = useState(false);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
@@ -68,6 +70,33 @@ export default function PureScraperTab({ onSaved }: { onSaved?: () => void }) {
       if (pollRef.current) clearInterval(pollRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    if (!descriptionModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDescriptionModal(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [descriptionModal]);
+
+  const handleCopyDescription = async () => {
+    if (!descriptionModal?.description) return;
+    try {
+      await navigator.clipboard.writeText(descriptionModal.description);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = descriptionModal.description;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    }
+  };
 
   const addKeyword = useCallback((value: string) => {
     const trimmed = value.trim();
@@ -239,7 +268,7 @@ export default function PureScraperTab({ onSaved }: { onSaved?: () => void }) {
     setSaveNotice(null);
     try {
       const mapped = toSave.map((j) => {
-        const description = [
+        const base = [
           j.title ? `Title: ${j.title}` : "",
           j.company ? `Company: ${j.company}` : "",
           j.location ? `Location: ${j.location}` : "",
@@ -249,6 +278,8 @@ export default function PureScraperTab({ onSaved }: { onSaved?: () => void }) {
         ]
           .filter(Boolean)
           .join("\n");
+        const fullDesc = (j.description || "").trim();
+        const description = fullDesc ? `${base}\n\n${fullDesc}` : base;
 
         const contactParts = [
           j.contact_email ? `Email: ${j.contact_email}` : "",
@@ -291,7 +322,7 @@ export default function PureScraperTab({ onSaved }: { onSaved?: () => void }) {
       source: j.platform,
       posted_time: j.posted_date,
       application_link: j.url,
-      description: j.tags?.length ? `Tags: ${j.tags.join(", ")}` : "",
+      description: j.description || (j.tags?.length ? `Tags: ${j.tags.join(", ")}` : ""),
       match_score: undefined,
       missing_keywords: "",
       contact_email: j.contact_email || "",
@@ -752,17 +783,36 @@ export default function PureScraperTab({ onSaved }: { onSaved?: () => void }) {
                       </div>
                     )}
                   </div>
-                  {job.url && (
-                    <a
-                      href={job.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="btn-secondary"
-                      style={{ whiteSpace: "nowrap", padding: "0.4rem 0.75rem", fontSize: "0.8rem" }}
-                    >
-                      Apply
-                    </a>
-                  )}
+                  <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "flex-start" }}>
+                    {job.description && (
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        style={{ whiteSpace: "nowrap", padding: "0.4rem 0.75rem", fontSize: "0.8rem" }}
+                        onClick={() => {
+                          setCopied(false);
+                          setDescriptionModal({
+                            title: job.title || "Job Description",
+                            company: job.company || "",
+                            description: job.description || "",
+                          });
+                        }}
+                      >
+                        View description
+                      </button>
+                    )}
+                    {job.url && (
+                      <a
+                        href={job.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="btn-secondary"
+                        style={{ whiteSpace: "nowrap", padding: "0.4rem 0.75rem", fontSize: "0.8rem" }}
+                      >
+                        Apply
+                      </a>
+                    )}
+                  </div>
                 </div>
               </div>
             );
@@ -772,6 +822,82 @@ export default function PureScraperTab({ onSaved }: { onSaved?: () => void }) {
               <p>No jobs match your search filters.</p>
             </div>
           )}
+        </div>
+      )}
+
+      {descriptionModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Job description"
+          onClick={() => setDescriptionModal(null)}
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(0,0,0,0.55)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: "1rem",
+            zIndex: 1000,
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: "min(900px, 100%)",
+              maxHeight: "85vh",
+              overflow: "hidden",
+              background: "var(--surface, #111318)",
+              border: "1px solid var(--border, #2a2f3a)",
+              borderRadius: "var(--radius-lg, 12px)",
+              boxShadow: "0 20px 60px rgba(0,0,0,0.45)",
+              display: "flex",
+              flexDirection: "column",
+            }}
+          >
+            <div
+              style={{
+                padding: "1rem 1.25rem",
+                borderBottom: "1px solid var(--border, #2a2f3a)",
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "flex-start",
+                gap: "1rem",
+              }}
+            >
+              <div>
+                <h3 style={{ margin: 0, fontSize: "1.05rem", color: "var(--foreground)" }}>
+                  {descriptionModal.title}
+                </h3>
+                {descriptionModal.company && (
+                  <p style={{ margin: "0.25rem 0 0", color: "var(--foreground-muted)", fontSize: "0.85rem" }}>
+                    {descriptionModal.company}
+                  </p>
+                )}
+              </div>
+              <div style={{ display: "flex", gap: "0.5rem", flexShrink: 0 }}>
+                <button type="button" className="btn-secondary btn-sm" onClick={handleCopyDescription}>
+                  {copied ? "Copied!" : "Copy"}
+                </button>
+                <button type="button" className="btn-ghost btn-sm" onClick={() => setDescriptionModal(null)} aria-label="Close">
+                  Close
+                </button>
+              </div>
+            </div>
+            <div
+              style={{
+                padding: "1rem 1.25rem",
+                overflow: "auto",
+                whiteSpace: "pre-wrap",
+                lineHeight: 1.65,
+                fontSize: "0.9rem",
+                color: "var(--foreground)",
+              }}
+            >
+              {descriptionModal.description}
+            </div>
+          </div>
         </div>
       )}
     </div>

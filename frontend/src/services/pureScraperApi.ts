@@ -25,6 +25,7 @@ export interface PureJob {
   scraped_at: string;
   contact_email?: string | null;
   contact_phone?: string | null;
+  description?: string;
 }
 
 export interface PureScrapeResponse {

@@ -76,6 +76,12 @@ export default function HistoryTab({
   const [tailored, setTailored] = useState<
     Record<number, { score: number | null; missing: string; warning: string }>
   >({});
+  const [descriptionModal, setDescriptionModal] = useState<{
+    title: string;
+    company?: string;
+    description: string;
+  } | null>(null);
+  const [copied, setCopied] = useState(false);
 
   const [searchTerm, setSearchTerm] = useState("");
   const [sourceFilter, setSourceFilter] = useState("All");
@@ -102,6 +108,24 @@ export default function HistoryTab({
       alert(`Error: ${e.message}`);
     } finally {
       setDraftingId(null);
+    }
+  };
+
+  const handleCopyDescription = async () => {
+    if (!descriptionModal?.description) return;
+    try {
+      await navigator.clipboard.writeText(descriptionModal.description);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = descriptionModal.description;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
     }
   };
 
@@ -239,6 +263,15 @@ export default function HistoryTab({
   useEffect(() => {
     setPage(1);
   }, [selectedSession, searchTerm, sourceFilter, timeFilter, workModeFilter]);
+
+  useEffect(() => {
+    if (!descriptionModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDescriptionModal(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [descriptionModal]);
 
   const selected =
     sessions.find((s) => s.name === selectedSession) || sessions[0] || null;
@@ -613,6 +646,24 @@ export default function HistoryTab({
                                         {siteLabel(job.source)}
                                       </div>
                                     )}
+                                    {job.description && (
+                                      <div style={{ marginTop: "0.6rem" }}>
+                                        <button
+                                          type="button"
+                                          className="btn-secondary btn-sm"
+                                          onClick={() => {
+                                            setCopied(false);
+                                            setDescriptionModal({
+                                              title: job.title || "Job Description",
+                                              company: job.company || "",
+                                              description: job.description,
+                                            });
+                                          }}
+                                        >
+                                          View full description
+                                        </button>
+                                      </div>
+                                    )}
                                     {job.missing_keywords && (
                                       <div className="missing-keywords-box">
                                         <strong
@@ -793,6 +844,91 @@ export default function HistoryTab({
               )}
             </section>
           )}
+        </div>
+      )}
+
+      {descriptionModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Job description"
+          onClick={() => setDescriptionModal(null)}
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(0,0,0,0.55)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: "1rem",
+            zIndex: 1000,
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: "min(900px, 100%)",
+              maxHeight: "85vh",
+              overflow: "hidden",
+              background: "var(--surface, #111318)",
+              border: "1px solid var(--border, #2a2f3a)",
+              borderRadius: "var(--radius-lg, 12px)",
+              boxShadow: "0 20px 60px rgba(0,0,0,0.45)",
+              display: "flex",
+              flexDirection: "column",
+            }}
+          >
+            <div
+              style={{
+                padding: "1rem 1.25rem",
+                borderBottom: "1px solid var(--border, #2a2f3a)",
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "flex-start",
+                gap: "1rem",
+              }}
+            >
+              <div>
+                <h3 style={{ margin: 0, fontSize: "1.05rem", color: "var(--foreground)" }}>
+                  {descriptionModal.title}
+                </h3>
+                {descriptionModal.company && (
+                  <p style={{ margin: "0.25rem 0 0", color: "var(--foreground-muted)", fontSize: "0.85rem" }}>
+                    {descriptionModal.company}
+                  </p>
+                )}
+              </div>
+              <div style={{ display: "flex", gap: "0.5rem", flexShrink: 0 }}>
+                <button
+                  type="button"
+                  className="btn-secondary btn-sm"
+                  onClick={handleCopyDescription}
+                >
+                  {copied ? "Copied!" : "Copy"}
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost btn-sm"
+                  onClick={() => setDescriptionModal(null)}
+                  aria-label="Close"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+            <div
+              style={{
+                padding: "1rem 1.25rem",
+                overflow: "auto",
+                whiteSpace: "pre-wrap",
+                lineHeight: 1.65,
+                fontSize: "0.9rem",
+                color: "var(--foreground)",
+              }}
+            >
+              {descriptionModal.description}
+            </div>
+          </div>
         </div>
       )}
     </div>

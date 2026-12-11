@@ -63,11 +63,40 @@ export default function SearchResults({
   const [sourceFilter, setSourceFilter] = useState("All");
   const [timeFilter, setTimeFilter] = useState("All Time");
   const [workModeFilter, setWorkModeFilter] = useState("All");
+  const [descriptionModal, setDescriptionModal] = useState<{ title: string; company?: string; description: string } | null>(null);
+  const [copied, setCopied] = useState(false);
 
   // A new scrape replaces the job list; drop selections from the old list.
   useEffect(() => {
     setSelectedJobIndices(new Set());
   }, [jobs]);
+
+  useEffect(() => {
+    if (!descriptionModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDescriptionModal(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [descriptionModal]);
+
+  const handleCopyDescription = async () => {
+    if (!descriptionModal?.description) return;
+    try {
+      await navigator.clipboard.writeText(descriptionModal.description);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = descriptionModal.description;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    }
+  };
 
   const toggleSelection = (idx: number) => {
     const newSet = new Set(selectedJobIndices);
@@ -420,7 +449,28 @@ export default function SearchResults({
                   </div>
                 )}
 
-                {job.description && <p className="job-desc">{job.description}</p>}
+                {job.description && (
+                  <div className="job-desc-wrap">
+                    <p className="job-desc">
+                      {job.description.length > 220 ? `${job.description.slice(0, 220).trim()}...` : job.description}
+                    </p>
+                    <button
+                      type="button"
+                      className="btn-ghost btn-sm"
+                      style={{ padding: "0.2rem 0", marginTop: "0.25rem" }}
+                      onClick={() => {
+                        setCopied(false);
+                        setDescriptionModal({
+                          title: job.title || "Job Description",
+                          company: job.company || "",
+                          description: job.description,
+                        });
+                      }}
+                    >
+                      View full description
+                    </button>
+                  </div>
+                )}
 
                 {tags.length > 0 && (
                   <div className="job-tags">
@@ -457,6 +507,82 @@ export default function SearchResults({
               </article>
             );
           })}
+        </div>
+      )}
+
+      {descriptionModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Job description"
+          onClick={() => setDescriptionModal(null)}
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(0,0,0,0.55)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: "1rem",
+            zIndex: 1000,
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: "min(900px, 100%)",
+              maxHeight: "85vh",
+              overflow: "hidden",
+              background: "var(--surface, #111318)",
+              border: "1px solid var(--border, #2a2f3a)",
+              borderRadius: "var(--radius-lg, 12px)",
+              boxShadow: "0 20px 60px rgba(0,0,0,0.45)",
+              display: "flex",
+              flexDirection: "column",
+            }}
+          >
+            <div
+              style={{
+                padding: "1rem 1.25rem",
+                borderBottom: "1px solid var(--border, #2a2f3a)",
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "flex-start",
+                gap: "1rem",
+              }}
+            >
+              <div>
+                <h3 style={{ margin: 0, fontSize: "1.05rem", color: "var(--foreground)" }}>
+                  {descriptionModal.title}
+                </h3>
+                {descriptionModal.company && (
+                  <p style={{ margin: "0.25rem 0 0", color: "var(--foreground-muted)", fontSize: "0.85rem" }}>
+                    {descriptionModal.company}
+                  </p>
+                )}
+              </div>
+              <div style={{ display: "flex", gap: "0.5rem", flexShrink: 0 }}>
+                <button type="button" className="btn-secondary btn-sm" onClick={handleCopyDescription}>
+                  {copied ? "Copied!" : "Copy"}
+                </button>
+                <button type="button" className="btn-ghost btn-sm" onClick={() => setDescriptionModal(null)} aria-label="Close">
+                  Close
+                </button>
+              </div>
+            </div>
+            <div
+              style={{
+                padding: "1rem 1.25rem",
+                overflow: "auto",
+                whiteSpace: "pre-wrap",
+                lineHeight: 1.65,
+                fontSize: "0.9rem",
+                color: "var(--foreground)",
+              }}
+            >
+              {descriptionModal.description}
+            </div>
+          </div>
         </div>
       )}
     </div>

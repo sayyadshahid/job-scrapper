@@ -106,6 +106,44 @@ def truncate_words(text: str, limit: int = 15) -> str:
         return " ".join(words[:limit]) + "..."
     return " ".join(words)
 
+
+def fetch_job_description_text(url: str, limit: int = 12000) -> str:
+    """Best-effort fetch of a job page's main text for full-description display."""
+    if not url or not str(url).startswith("http"):
+        return ""
+    try:
+        headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
+        resp = requests.get(url, headers=headers, timeout=10)
+        resp.raise_for_status()
+        soup = BeautifulSoup(resp.text, "html.parser")
+        for tag in soup(["script", "style", "noscript", "nav", "header", "footer", "svg", "aside"]):
+            tag.decompose()
+        main = soup.find("main") or soup.find("article") or soup.find("body") or soup
+        text = main.get_text("\n", strip=True)
+        text = re.sub(r"\n{3,}", "\n\n", text)
+        return text[:limit]
+    except Exception:
+        return ""
+
+
+def enrich_job_descriptions(jobs: list, max_jobs: int = 40) -> list:
+    """Fill in full descriptions by fetching job pages when scraped descriptions are short."""
+    def _fill(job):
+        url = job.get("application_link") or job.get("url") or ""
+        existing = str(job.get("description") or "")
+        if len(existing) >= 500 or not url:
+            return
+        full = fetch_job_description_text(url)
+        if len(full) > len(existing):
+            job["description"] = full
+
+    targets = [j for j in jobs[:max_jobs] if len(str(j.get("description") or "")) < 500 and (j.get("application_link") or j.get("url"))]
+    if not targets:
+        return jobs
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        list(ex.map(_fill, targets))
+    return jobs
+
 def parse_posted_time_to_days(posted_time_str: str) -> float:
     if not posted_time_str:
         return 999.0  # Assumed old if missing and filtering is active
@@ -467,10 +505,11 @@ def scrape_jobs(req: schemas.ScrapeRequest):
             jobs = fetch_api_jobs(target_site, req)
             # Apply date filters
             jobs = filter_jobs_by_date(jobs, req.date_posted, req.strict_date_filter)
-            # Consolidate description truncation
+            # Keep full descriptions (UI can truncate for display)
             for job in jobs:
                 if job.get('description'):
-                    job['description'] = truncate_words(job['description'])
+                    job['description'] = str(job['description'])[:12000]
+            enrich_job_descriptions(jobs)
             return jobs
         except Exception as e:
             logger.error(f"Failed to fetch API jobs for {target_site}: {e}", exc_info=True)
@@ -651,7 +690,7 @@ def scrape_jobs(req: schemas.ScrapeRequest):
                 "Each <div class='job-card'> is one result. Extract only these fields:\n"
                 "'title' (string), 'company' (string, best guess from snippet), \n"
                 f"'location' (string, best guess or use '{req.location}' as default),\n"
-                "'description' (string, under 15 words from the snippet body),\n"
+                "'description' (string, useful summary from the snippet, up to 60 words),\n"
                 "'application_link' (string, the href value from the <a> tag),\n"
                 "'salary' (null — not available in search snippets),\n"
                 "'posted_time' (null — not available in search snippets).\n"
@@ -663,7 +702,7 @@ def scrape_jobs(req: schemas.ScrapeRequest):
                 "For each job, extract these precise fields: "
                 "'title' (string), 'company' (string), 'location' (string), "
                 "'salary' (string, if not found use null), "
-                "'description' (string, short summary under 15 words), "
+                "'description' (string, useful job description/summary from the listing, up to 80 words), "
                 "'application_link' (string, the URL to the job), "
                 "'posted_time' (string — copy the exact text shown on the page, "
                 "e.g. '2 hours ago', '3 days ago', '1 week ago'. "
@@ -742,11 +781,12 @@ def scrape_jobs(req: schemas.ScrapeRequest):
             logger.info(f"[{target_site}] Reached {len(accumulated_jobs)} matching jobs (>= 10). Stopping pagination.")
             break
 
-    # Consolidated description truncation post-processing for all retrieved jobs
+    # Keep full descriptions (UI can truncate for display)
     for job in accumulated_jobs:
         if job.get('description'):
-            job['description'] = truncate_words(job['description'])
+            job['description'] = str(job.get('description') or "")[:12000]
 
+    enrich_job_descriptions(accumulated_jobs)
     return accumulated_jobs
 
 def scrape_contact_info(url: str, company: str = "") -> dict:

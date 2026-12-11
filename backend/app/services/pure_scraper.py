@@ -79,6 +79,20 @@ class PureScraper:
                 seen.add(key)
                 deduped.append(job)
 
+        # Best-effort: fetch full descriptions for jobs that don't have one.
+        missing = [j for j in deduped if not (j.get("description") or "").strip() and j.get("url")]
+        if missing:
+            sem = asyncio.Semaphore(6)
+
+            async def fill_desc(job: dict):
+                async with sem:
+                    try:
+                        job["description"] = await self._fetch_job_description(job.get("url", ""))
+                    except Exception:
+                        job["description"] = job.get("description") or ""
+
+            await asyncio.gather(*[fill_desc(j) for j in missing[:80]])
+
         return deduped, errors
 
     async def _scrape_api(self, platform: str) -> list[dict]:
@@ -173,6 +187,25 @@ class PureScraper:
             resp = await client.get(url, headers=headers)
             resp.raise_for_status()
             return resp.text
+
+    async def _fetch_job_description(self, url: str) -> str:
+        if not url or not str(url).startswith("http"):
+            return ""
+        try:
+            html = await self._fetch_html(url)
+        except Exception:
+            return ""
+        try:
+            soup = BeautifulSoup(html, "html.parser")
+            for tag in soup(["script", "style", "noscript", "nav", "header", "footer", "svg", "aside"]):
+                tag.decompose()
+            main = soup.find("main") or soup.find("article") or soup.find("body") or soup
+            text = main.get_text("\n", strip=True)
+            # collapse excessive blank lines
+            text = re.sub(r"\n{3,}", "\n\n", text)
+            return text[:12000]
+        except Exception:
+            return ""
 
     async def _fetch_html_playwright(self, url: str) -> str | None:
         try:
@@ -553,7 +586,29 @@ class PureScraper:
         return {"contact_email": email, "contact_phone": phone}
 
     def _attach_contacts(self, normalized: dict, raw: dict) -> None:
+        # Attach full description when available from the source payload.
+        if not normalized.get("description"):
+            desc = (
+                raw.get("description")
+                or raw.get("jobDescription")
+                or raw.get("contents")
+                or raw.get("content")
+                or raw.get("summary")
+                or raw.get("snippet")
+                or raw.get("body")
+                or ""
+            )
+            if isinstance(desc, str) and desc.strip():
+                try:
+                    desc_text = BeautifulSoup(desc, "html.parser").get_text(" ", strip=True)
+                except Exception:
+                    desc_text = desc
+                normalized["description"] = desc_text[:12000]
+            else:
+                normalized["description"] = ""
+
         text_sources = [
+            normalized.get("description"),
             raw.get("description"),
             raw.get("jobDescription"),
             raw.get("content"),
@@ -566,9 +621,6 @@ class PureScraper:
             normalized.get("url"),
         ]
         contacts = self._extract_contacts(*[t for t in text_sources if t])
-        normalized.setdefault("contact_email", contacts["contact_email"])
-        normalized.setdefault("contact_phone", contacts["contact_phone"])
-        # don't overwrite if already set
         if not normalized.get("contact_email"):
             normalized["contact_email"] = contacts["contact_email"]
         if not normalized.get("contact_phone"):

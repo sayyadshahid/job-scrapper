@@ -1,12 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Briefcase, History, Search, User, Zap } from "lucide-react";
+import { Briefcase, History, Search, TerminalSquare, User, Zap } from "lucide-react";
 import ScraperCriteria from "../components/ScraperCriteria";
 import ProfileTab from "../components/ProfileTab";
 import HistoryTab from "../components/HistoryTab";
 import SearchResults from "../components/SearchResults";
 import PureScraperTab from "../components/PureScraperTab";
+import TerminalPanel from "../components/TerminalPanel";
 import { fetchProfile, fetchSavedJobs, scrapeJobs } from "../services/api";
 
 type Tab = "search" | "history" | "profile" | "pure-scraper";
@@ -42,6 +43,7 @@ export default function Home() {
   // Navbar state
   const [profileName, setProfileName] = useState("");
   const [savedCount, setSavedCount] = useState(0);
+  const [terminalOpen, setTerminalOpen] = useState(false);
 
   const refreshSavedCount = useCallback(() => {
     fetchSavedJobs()
@@ -163,14 +165,31 @@ export default function Home() {
               Pure Scraper
             </button>
 
+            <button
+              type="button"
+              className="pure-pill"
+              onClick={() => setTerminalOpen(true)}
+              aria-pressed={terminalOpen}
+              title="Open backend container terminal"
+            >
+              <TerminalSquare size={13} />
+              Terminal
+            </button>
+
             <span className="nav-divider" aria-hidden="true" />
 
-            <div className="nav-user">
+            <button
+              type="button"
+              className="nav-user"
+              onClick={() => setTerminalOpen(true)}
+              title="Open backend container terminal"
+              style={{ background: "transparent", border: "none", cursor: "pointer" }}
+            >
               <span className="avatar" aria-hidden="true">
                 {initials}
               </span>
               <span className="nav-username">{profileName || "Your profile"}</span>
-            </div>
+            </button>
           </div>
         </div>
       </header>
@@ -200,6 +219,8 @@ export default function Home() {
           <PureScraperTab onSaved={refreshSavedCount} />
         </div>
       )}
+
+      <TerminalPanel open={terminalOpen} onClose={() => setTerminalOpen(false)} />
     </div>
   );
 }

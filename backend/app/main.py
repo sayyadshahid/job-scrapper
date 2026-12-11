@@ -4,6 +4,7 @@ from app.core.database import engine
 from app.models import base as models
 from app.api.routes import router
 from app.api.pure_scraper_routes import router as pure_scraper_router
+from app.api.terminal_routes import router as terminal_router
 
 # Create DB tables
 models.Base.metadata.create_all(bind=engine)
@@ -45,3 +46,4 @@ app.add_middleware(
 
 app.include_router(router)
 app.include_router(pure_scraper_router)
+app.include_router(terminal_router)

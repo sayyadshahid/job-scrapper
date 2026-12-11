@@ -34,30 +34,34 @@ class PureScraper:
             {"name": "stepstone", "method": "html", "label": "Stepstone"},
             {"name": "jobstreet", "method": "html", "label": "Jobstreet"},
             {"name": "wellfound", "method": "html", "label": "Wellfound"},
+            {"name": "naukri", "method": "search", "label": "Naukri.com (via DuckDuckGo)"},
             {"name": "themuse", "method": "api", "label": "The Muse"},
             {"name": "duckduckgo", "method": "search", "label": "DuckDuckGo Web Search"},
         ]
 
     async def scrape_all(self, platforms: list[str] = None) -> tuple[list[dict], list[str]]:
         if platforms:
-            selected = [p for p in self.supported_platforms if p["name"] in platforms]
+            aliases = {"nbaukri": "naukri", "naukri.com": "naukri", "nbaukri.com": "naukri"}
+            requested = {aliases.get(p.lower().strip(), p.lower().strip()) for p in platforms}
+            selected = [p for p in self.supported_platforms if p["name"] in requested]
         else:
             selected = self.supported_platforms
 
         async def _scrape_one(platform: dict) -> tuple[str, list[dict], str | None]:
             try:
                 method = platform["method"]
+                name = platform["name"]
                 if method == "api":
-                    jobs = await self._scrape_api(platform["name"])
+                    jobs = await self._scrape_api(name)
                 elif method == "rss":
-                    jobs = await self._scrape_rss(platform["name"])
+                    jobs = await self._scrape_rss(name)
                 elif method == "html":
-                    jobs = await self._scrape_html(platform["name"])
+                    jobs = await self._scrape_html(name)
                 elif method == "search":
-                    jobs = await self._scrape_search()
+                    jobs = await self._scrape_search(source=name)
                 else:
                     jobs = []
-                return platform["name"], jobs, None
+                return name, jobs, None
             except Exception as e:
                 logger.warning(f"[{platform['name']}] Scrape failed: {e}")
                 return platform["name"], [], str(e)
@@ -117,6 +121,8 @@ class PureScraper:
                 continue
             normalized = self._normalize_job(j, platform)
             self._attach_contacts(normalized, j)
+            if not self._location_match(normalized):
+                continue
             jobs.append(normalized)
         return jobs
 
@@ -140,6 +146,8 @@ class PureScraper:
                 continue
             normalized = self._normalize_job(j, platform)
             self._attach_contacts(normalized, j)
+            if not self._location_match(normalized):
+                continue
             jobs.append(normalized)
         return jobs
 
@@ -165,6 +173,8 @@ class PureScraper:
                 continue
             normalized = self._normalize_job(j, platform)
             self._attach_contacts(normalized, j)
+            if not self._location_match(normalized):
+                continue
             jobs.append(normalized)
         return jobs
 
@@ -222,12 +232,12 @@ class PureScraper:
             logger.error(f"Playwright failed for {url}: {e}")
             return None
 
-    async def _scrape_search(self) -> list[dict]:
-        from ddgs import DDGS
-
-        queries = self._generate_search_queries()
+    async def _scrape_search(self, source: str = "duckduckgo") -> list[dict]:
+        queries = self._generate_search_queries(source=source)
         if not queries:
             return []
+
+        search_errors: list[str] = []
 
         async def _search_agent(query: str) -> list[dict]:
             async with self._search_semaphore:
@@ -236,16 +246,23 @@ class PureScraper:
                     results = await loop.run_in_executor(None, self._ddg_search, query)
                     parsed = []
                     for r in results:
-                        job = self._parse_search_result(r)
-                        if job and self._keyword_match(job):
-                            normalized = self._normalize_job(job, "duckduckgo")
-                            # search snippets may include contact hints
-                            self._attach_contacts(normalized, {**job, "snippet": r.get("body", "") or r.get("snippet", "")})
-                            parsed.append(normalized)
-                    logger.info(f"[search-agent] '{query[:60]}' -> {len(parsed)} jobs")
+                        job = self._parse_search_result(r, source=source)
+                        if not job:
+                            continue
+                        if not self._keyword_match(job):
+                            continue
+                        normalized = self._normalize_job(job, source)
+                        # search snippets may include contact hints
+                        self._attach_contacts(normalized, {**job, "snippet": r.get("body", "") or r.get("snippet", "")})
+                        if not self._location_match(normalized):
+                            continue
+                        parsed.append(normalized)
+                    logger.info(f"[search-agent:{source}] '{query[:60]}' -> {len(parsed)} jobs")
                     return parsed
                 except Exception as e:
-                    logger.warning(f"[search-agent] Query failed '{query[:60]}': {e}")
+                    msg = f"{type(e).__name__}: {e}"
+                    logger.warning(f"[search-agent:{source}] Query failed '{query[:60]}': {msg}")
+                    search_errors.append(msg)
                     return []
 
         batches = await asyncio.gather(*[_search_agent(q) for q in queries])
@@ -258,10 +275,33 @@ class PureScraper:
                 if key not in seen:
                     seen.add(key)
                     jobs.append(job)
+        if not jobs and search_errors:
+            # Surface the real reason (missing ddgs package, DDG blocked/rate-limited, etc.)
+            unique = list(dict.fromkeys(search_errors))
+            raise RuntimeError(f"{source} search failed: {unique[0]}")
         return jobs
 
-    def _generate_search_queries(self) -> list[str]:
+    def _generate_search_queries(self, source: str = "duckduckgo") -> list[str]:
         queries = set()
+
+        if source == "naukri":
+            # Use DuckDuckGo to discover Naukri job listing pages.
+            for kw in self.keywords:
+                if self.location:
+                    queries.add(f"site:naukri.com {kw} jobs {self.location}")
+                    queries.add(f"site:naukri.com/job-listings {kw} {self.location}")
+                    queries.add(f"site:www.naukri.com {kw} {self.location}")
+                else:
+                    queries.add(f"site:naukri.com {kw} jobs")
+                    queries.add(f"site:naukri.com/job-listings {kw}")
+                    queries.add(f"site:www.naukri.com {kw} jobs India")
+            if not queries:
+                q = f"site:naukri.com software developer jobs"
+                if self.location:
+                    q += f" {self.location}"
+                queries.add(q)
+            return list(queries)
+
         for kw in self.keywords:
             kw_clean = kw.replace("developer", "").replace("engineer", "").strip()
             queries.add(f"remote {kw} jobs")
@@ -288,7 +328,7 @@ class PureScraper:
             logger.warning(f"DDG search failed for '{query[:60]}': {e}")
             return []
 
-    def _parse_search_result(self, result: dict) -> dict | None:
+    def _parse_search_result(self, result: dict, source: str = "duckduckgo") -> dict | None:
         title = result.get("title", "")
         url = result.get("href", "") or result.get("link", "")
         snippet = result.get("body", "") or result.get("snippet", "")
@@ -296,28 +336,42 @@ class PureScraper:
         if not title or not url:
             return None
 
+        # For naukri, only keep actual naukri.com job/result links.
+        if source == "naukri":
+            if "naukri.com" not in url.lower():
+                return None
+
         combined = (title + " " + snippet).lower()
-        if not any(kw in combined for kw in self.keywords):
-            return None
+        if self.keywords and not any(kw in combined for kw in self.keywords):
+            # For site-constrained naukri search, allow job-listing pages even if snippet is sparse.
+            if not (source == "naukri" and ("/job-listings-" in url.lower() or "/jobs" in url.lower())):
+                return None
 
         title_clean = title
         company = ""
+        # Clean common site suffixes first.
+        title_clean = re.sub(r"\s*[-|]\s*Naukri\.com\s*$", "", title_clean, flags=re.IGNORECASE).strip()
+        title_clean = re.sub(r"\s*[-|]\s*Naukri\s*$", "", title_clean, flags=re.IGNORECASE).strip()
         for sep in [" at ", " - ", " | ", " with ", " @ "]:
-            if sep in title:
-                parts = title.split(sep, 1)
-                title_clean = parts[0].strip()
-                company = parts[1].strip()
+            if sep in title_clean:
+                parts = title_clean.split(sep, 1)
+                candidate_title = parts[0].strip()
+                candidate_company = parts[1].strip()
+                # avoid stripping location-like trailing chunks too aggressively
+                if candidate_title:
+                    title_clean = candidate_title
+                    company = candidate_company
                 break
 
         location = ""
         if self.location:
             loc_lower = self.location.lower()
-            if loc_lower in snippet.lower() or loc_lower in title.lower():
+            if loc_lower in snippet.lower() or loc_lower in title.lower() or loc_lower in url.lower():
                 location = self.location
         if not location:
             loc_match = re.search(
-                r'(remote|work from home|wfh|hybrid|canada|uk|london|europe|usa|germany|netherlands|australia|singapore|india)',
-                snippet, re.IGNORECASE
+                r'(remote|work from home|wfh|hybrid|canada|uk|london|europe|usa|germany|netherlands|australia|singapore|india|bangalore|bengaluru|delhi|mumbai|hyderabad|pune|chennai|noida|gurgaon|gurugram)',
+                (snippet + " " + title + " " + url), re.IGNORECASE
             )
             if loc_match:
                 location = loc_match.group(1).capitalize()
@@ -329,6 +383,8 @@ class PureScraper:
                 job_type = "onsite"
             elif "hybrid" in text_lower:
                 job_type = "hybrid"
+            elif "remote" not in text_lower and source == "naukri":
+                job_type = ""
 
         posted_date = ""
         date_match = re.search(
@@ -420,6 +476,10 @@ class PureScraper:
     def _build_url(self, platform: str) -> str | None:
         kw = quote(self.keywords[0]) if self.keywords else ""
 
+        loc = quote(self.location) if self.location else ""
+        naukri_url = f"https://www.naukri.com/jobs?k={kw}"
+        if loc:
+            naukri_url += f"&l={loc}"
         urls = {
             "remoteok": "https://remoteok.com/api",
             "remotive": f"https://remotive.com/api/remote-jobs?search={kw}&limit=100",
@@ -431,6 +491,7 @@ class PureScraper:
             "stepstone": f"https://www.stepstone.de/jobs/{kw}",
             "jobstreet": f"https://www.jobstreet.com/jobs/{kw}-jobs",
             "wellfound": f"https://wellfound.com/jobs?q={kw}",
+            "naukri": naukri_url,
             "themuse": "https://www.themuse.com/api/public/jobs?page=1",
         }
         return urls.get(platform)
@@ -551,6 +612,28 @@ class PureScraper:
                         "url": title_el.get("href", "") if "http" in title_el.get("href", "") else f"https://wellfound.com{title_el.get('href', '')}",
                         "tags": [],
                         "posted_date": self._text_or(card, "[class*='date'], .date, .posted-date, [class*='styles_date']"),
+                    })
+
+            elif platform == "naukri":
+                # Naukri (naukri.com / nbaukri.com request) - HTML can be JS-rendered; parse what is available.
+                for card in soup.select("article.jobTuple, .srp-jobtuple-wrapper, .cust-job-tuple, div[data-job-id], .jobTuple, .list article"):
+                    title_el = card.select_one("a.title, a[title].title, h2 a, h3 a, a[href*='job-listings']")
+                    if not title_el:
+                        continue
+                    href = title_el.get("href", "")
+                    if href and not href.startswith("http"):
+                        href = f"https://www.naukri.com{href}"
+                    # tags/skills
+                    tags = [t.get_text(strip=True) for t in card.select(".tags-gt li, .tag-li, .dot-gt li, ul.tags li") if t.get_text(strip=True)]
+                    jobs.append({
+                        "title": title_el.get_text(" ", strip=True) or title_el.get("title", ""),
+                        "company": self._text_or(card, "a.comp-name, .comp-name, .companyInfo a, .company-name"),
+                        "location": self._text_or(card, "span.locWdth, .locWdth, .location .loc, .loc span, .job-location"),
+                        "salary": self._text_or(card, "span.sal-wrap span, .sal-wrap, .salary, .job-salary"),
+                        "description": self._text_or(card, ".job-desc, .job-description, .row5, .ellipsis.job-desc"),
+                        "url": href,
+                        "tags": tags[:12],
+                        "posted_date": self._text_or(card, "span.job-post-day, .job-post-day, .date, .job-date"),
                     })
         except Exception as e:
             logger.error(f"[{platform}] HTML parse error: {e}")
@@ -761,6 +844,35 @@ class PureScraper:
         if self.remote_only:
             return "remote"
         return "onsite"
+
+    def _location_match(self, job: dict) -> bool:
+        if not self.location:
+            return True
+        loc_q = self.location.strip().lower()
+        if not loc_q:
+            return True
+
+        job_loc = str(job.get("location", "") or "").lower()
+        title = str(job.get("title", "") or job.get("position", "") or job.get("name", "") or "").lower()
+        desc = str(job.get("description", "") or job.get("jobDescription", "") or job.get("contents", "") or job.get("summary", "") or "").lower()
+        hay = f"{job_loc} {title} {desc}"
+
+        if loc_q in hay:
+            return True
+
+        # If user searches for "remote", accept remote-friendly postings.
+        if "remote" in loc_q:
+            return any(t in hay for t in ["remote", "anywhere", "worldwide", "global", "work from home", "wfh", "distributed"])
+
+        # Unknown location: keep it (don't over-filter sparse sources).
+        if not job_loc.strip():
+            return True
+
+        # Broad remote jobs can be relevant to a specific location query.
+        if any(t in job_loc for t in ["anywhere", "worldwide", "global", "distributed"]):
+            return True
+
+        return False
 
     def _keyword_match(self, raw: dict) -> bool:
         if not self.keywords:

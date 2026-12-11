@@ -58,15 +58,23 @@ async def scrape_pure(request: PureScraperRequest):
             elif "month" in dp:
                 max_days = 30.0
         if max_days is not None:
-            jobs = [
-                j for j in jobs
-                if parse_posted_time_to_days(j.get("posted_date", "")) <= max_days
-            ]
+            filtered = []
+            for j in jobs:
+                days = parse_posted_time_to_days(j.get("posted_date", ""))
+                if days >= 999.0 or days <= max_days:
+                    filtered.append(j)  # keep unknown-date jobs (common for DDG results)
+            jobs = filtered
 
     jobs.sort(key=lambda j: j.get("posted_date", ""), reverse=True)
     jobs = jobs[: request.max_results]
 
-    platforms_used = list(set(j.get("platform", "") for j in jobs))
+    platforms_used = list(set(j.get("platform", "") for j in jobs if j.get("platform")))
+    if not platforms_used:
+        # Show what was attempted when no jobs were found.
+        if request.platforms:
+            platforms_used = request.platforms
+        else:
+            platforms_used = [p["name"] for p in scraper.supported_platforms]
 
     return PureScraperResponse(
         jobs=jobs,

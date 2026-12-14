@@ -57,8 +57,21 @@ export const saveJobs = async (jobsToSave: any[], sessionName: string, skipEnric
   return res.data;
 };
 
-export const fetchSavedJobs = async () => {
-  const res = await api.get('/api/jobs');
+export const fetchSavedJobs = async (status?: string) => {
+  const res = await api.get('/api/jobs', { params: status ? { status } : undefined });
+  return res.data;
+};
+
+export type JobTrackingUpdate = {
+  status?: string;
+  applied_at?: string | null;
+  last_contacted_at?: string | null;
+  next_follow_up_at?: string | null;
+  notes?: string | null;
+};
+
+export const updateJobTracking = async (jobId: number, payload: JobTrackingUpdate) => {
+  const res = await api.patch(`/api/jobs/${jobId}`, payload);
   return res.data;
 };
 

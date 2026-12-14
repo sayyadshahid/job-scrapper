@@ -10,8 +10,10 @@ import {
   FileSpreadsheet,
   History,
   Search,
+  Clock,
+  CheckCircle2,
 } from "lucide-react";
-import { draftEmail, fetchSavedJobs, tailorResume } from "../services/api";
+import { draftEmail, fetchSavedJobs, tailorResume, updateJobTracking } from "../services/api";
 import { exportJobsToFormat } from "../utils/export";
 import {
   isHybridJob,
@@ -21,6 +23,58 @@ import {
 } from "../utils/jobs";
 
 const PAGE_SIZE = 8;
+
+const STATUS_OPTIONS = [
+  { value: "saved", label: "Saved" },
+  { value: "applied", label: "Applied" },
+  { value: "interview", label: "Interview" },
+  { value: "offer", label: "Offer" },
+  { value: "hired", label: "Hired" },
+  { value: "rejected", label: "Rejected" },
+  { value: "no_response", label: "No response" },
+  { value: "withdrawn", label: "Withdrawn" },
+] as const;
+
+const STATUS_LABEL: Record<string, string> = Object.fromEntries(STATUS_OPTIONS.map(o => [o.value, o.label]));
+
+const statusColor = (status: string) => {
+  switch (status) {
+    case "applied": return { bg: "rgba(59,130,246,0.12)", fg: "#60a5fa", border: "rgba(59,130,246,0.35)" };
+    case "interview": return { bg: "rgba(168,85,247,0.12)", fg: "#c084fc", border: "rgba(168,85,247,0.35)" };
+    case "offer": return { bg: "rgba(16,185,129,0.12)", fg: "#34d399", border: "rgba(16,185,129,0.35)" };
+    case "hired": return { bg: "rgba(34,197,94,0.16)", fg: "#4ade80", border: "rgba(34,197,94,0.4)" };
+    case "rejected": return { bg: "rgba(239,68,68,0.10)", fg: "#f87171", border: "rgba(239,68,68,0.35)" };
+    case "no_response": return { bg: "rgba(245,158,11,0.10)", fg: "#fbbf24", border: "rgba(245,158,11,0.35)" };
+    case "withdrawn": return { bg: "rgba(148,163,184,0.10)", fg: "#cbd5e1", border: "rgba(148,163,184,0.35)" };
+    default: return { bg: "rgba(148,163,184,0.10)", fg: "#cbd5e1", border: "rgba(148,163,184,0.25)" };
+  }
+};
+
+const toLocalInput = (iso?: string | null) => {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
+const fromLocalInput = (v: string) => {
+  if (!v) return null;
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+};
+const isFollowUpDue = (job: any) => {
+  if (!job?.next_follow_up_at) return false;
+  const s = job.status || "saved";
+  if (["hired", "rejected", "no_response", "withdrawn", "offer"].includes(s)) return false;
+  const t = new Date(job.next_follow_up_at).getTime();
+  return !Number.isNaN(t) && t <= Date.now();
+};
+const fmtDate = (iso?: string | null) => {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleString();
+};
 
 interface HistorySession {
   name: string;
@@ -87,6 +141,10 @@ export default function HistoryTab({
   const [sourceFilter, setSourceFilter] = useState("All");
   const [timeFilter, setTimeFilter] = useState("All Time");
   const [workModeFilter, setWorkModeFilter] = useState("All");
+  const [statusFilter, setStatusFilter] = useState("All");
+  const [followUpOnly, setFollowUpOnly] = useState(false);
+  const [trackingDrafts, setTrackingDrafts] = useState<Record<number, any>>({});
+  const [savingTrackingId, setSavingTrackingId] = useState<number | null>(null);
 
   useEffect(() => {
     setLoading(true);
@@ -213,9 +271,20 @@ export default function HistoryTab({
         if (workModeFilter === "On-site" && (remote || hybrid)) return false;
       }
 
+      if (statusFilter && statusFilter !== "All") {
+        if (statusFilter === "offers") {
+          const s = job.status || "saved";
+          if (s !== "offer" && s !== "hired") return false;
+        } else if ((job.status || "saved") !== statusFilter) {
+          return false;
+        }
+      }
+
+      if (followUpOnly && !isFollowUpDue(job)) return false;
+
       return true;
     });
-  }, [savedJobs, searchTerm, sourceFilter, timeFilter, workModeFilter]);
+  }, [savedJobs, searchTerm, sourceFilter, timeFilter, workModeFilter, statusFilter, followUpOnly]);
 
   const sessions = useMemo<HistorySession[]>(() => {
     const totals = new Map<string, number>();
@@ -262,7 +331,7 @@ export default function HistoryTab({
 
   useEffect(() => {
     setPage(1);
-  }, [selectedSession, searchTerm, sourceFilter, timeFilter, workModeFilter]);
+  }, [selectedSession, searchTerm, sourceFilter, timeFilter, workModeFilter, statusFilter, followUpOnly]);
 
   useEffect(() => {
     if (!descriptionModal) return;
@@ -322,9 +391,73 @@ export default function HistoryTab({
     setSourceFilter("All");
     setTimeFilter("All Time");
     setWorkModeFilter("All");
+    setStatusFilter("All");
+    setFollowUpOnly(false);
   };
 
   const canExport = filteredJobs.length > 0 && !loading;
+
+  const statusCounts = useMemo(() => {
+    const counts: Record<string, number> = { all: savedJobs.length, due: 0 };
+    for (const opt of STATUS_OPTIONS) counts[opt.value] = 0;
+    for (const job of savedJobs) {
+      const s = job.status || "saved";
+      counts[s] = (counts[s] || 0) + 1;
+      if (isFollowUpDue(job)) counts.due += 1;
+    }
+    return counts;
+  }, [savedJobs]);
+
+  const getDraft = (job: any) => {
+    const d = trackingDrafts[job.id];
+    if (d) return d;
+    return {
+      status: job.status || "saved",
+      applied_at: toLocalInput(job.applied_at),
+      next_follow_up_at: toLocalInput(job.next_follow_up_at),
+      last_contacted_at: toLocalInput(job.last_contacted_at),
+      notes: job.notes || "",
+    };
+  };
+
+  const setDraftField = (jobId: number, field: string, value: string) => {
+    setTrackingDrafts((prev) => {
+      const job = savedJobs.find((j) => j.id === jobId) || {};
+      const base = prev[jobId] || {
+        status: job.status || "saved",
+        applied_at: toLocalInput(job.applied_at),
+        next_follow_up_at: toLocalInput(job.next_follow_up_at),
+        last_contacted_at: toLocalInput(job.last_contacted_at),
+        notes: job.notes || "",
+      };
+      return { ...prev, [jobId]: { ...base, [field]: value } };
+    });
+  };
+
+  const handleSaveTracking = async (job: any) => {
+    const draft = getDraft(job);
+    setSavingTrackingId(job.id);
+    try {
+      const payload = {
+        status: draft.status,
+        applied_at: fromLocalInput(draft.applied_at),
+        next_follow_up_at: fromLocalInput(draft.next_follow_up_at),
+        last_contacted_at: fromLocalInput(draft.last_contacted_at),
+        notes: draft.notes ?? "",
+      };
+      const updated = await updateJobTracking(job.id, payload);
+      setSavedJobs((prev) => prev.map((j) => (j.id === job.id ? { ...j, ...updated } : j)));
+      setTrackingDrafts((prev) => {
+        const next = { ...prev };
+        delete next[job.id];
+        return next;
+      });
+    } catch (e: any) {
+      alert(`Error: ${e.message || "Failed to update job"}`);
+    } finally {
+      setSavingTrackingId(null);
+    }
+  };
 
   return (
     <div className="history-page">
@@ -369,65 +502,159 @@ export default function HistoryTab({
       </header>
 
       {!loading && savedJobs.length > 0 && (
-        <div className="filters-bar history-filters">
-          <div className="history-filter-search">
-            <div className="search-field">
-              <Search size={15} className="search-field-icon" aria-hidden="true" />
-              <input
-                type="text"
-                className="input"
-                placeholder="Search title, company, description, location..."
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                aria-label="Search saved jobs"
-              />
+        <>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: "0.75rem", marginBottom: "1rem" }}>
+            {[
+              { label: "Saved", value: statusCounts.saved || 0, key: "saved", color: "#cbd5e1" },
+              { label: "Applied", value: statusCounts.applied || 0, key: "applied", color: "#60a5fa" },
+              { label: "Interview", value: statusCounts.interview || 0, key: "interview", color: "#c084fc" },
+              { label: "Offers/Hired", value: (statusCounts.offer || 0) + (statusCounts.hired || 0), key: "offers", color: "#34d399" },
+              { label: "Due follow-up", value: statusCounts.due || 0, key: "due", color: "#fbbf24" },
+            ].map((card) => {
+              const active = (card.key === "due" && followUpOnly) || (card.key !== "due" && !followUpOnly && statusFilter === card.key);
+              return (
+                <button
+                  key={card.label}
+                  type="button"
+                  onClick={() => {
+                    if (card.key === "due") { setFollowUpOnly((v) => !v); setStatusFilter("All"); }
+                    else { setFollowUpOnly(false); setStatusFilter((prev) => prev === card.key ? "All" : card.key); }
+                  }}
+                  style={{
+                    textAlign: "left",
+                    padding: "0.9rem 1rem",
+                    borderRadius: 12,
+                    border: `1px solid ${active ? card.color : "var(--border)"}`,
+                    background: active ? "rgba(255,255,255,0.04)" : "var(--surface, rgba(255,255,255,0.02))",
+                    cursor: "pointer",
+                  }}
+                  title={`Filter by ${card.label}`}
+                >
+                  <div style={{ fontSize: "0.75rem", color: "var(--foreground-muted)", marginBottom: 6 }}>{card.label}</div>
+                  <div style={{ fontSize: "1.4rem", fontWeight: 700, color: card.color, lineHeight: 1 }}>{card.value}</div>
+                </button>
+              );
+            })}
+          </div>
+          <div className="filters-bar history-filters">
+            <div className="history-filter-search">
+              <div className="search-field">
+                <Search size={15} className="search-field-icon" aria-hidden="true" />
+                <input
+                  type="text"
+                  className="input"
+                  placeholder="Search title, company, description, location..."
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  aria-label="Search saved jobs"
+                />
+              </div>
+            </div>
+
+            <div className="history-filter-select history-filter-work-mode">
+              <select
+                className="select"
+                value={workModeFilter}
+                onChange={(e) => setWorkModeFilter(e.target.value)}
+                aria-label="Filter by work mode"
+              >
+                <option value="All">All Work Modes</option>
+                <option value="Remote">Remote</option>
+                <option value="Hybrid">Hybrid</option>
+                <option value="On-site">On-site</option>
+              </select>
+            </div>
+
+            <div className="history-filter-select history-filter-platform">
+              <select
+                className="select"
+                value={sourceFilter}
+                onChange={(e) => setSourceFilter(e.target.value)}
+                aria-label="Filter by platform"
+              >
+                <option value="All">All Platforms</option>
+                {uniqueSources.map((s) => (
+                  <option key={s as string} value={s as string}>
+                    {siteLabel(s as string)}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="history-filter-select history-filter-time">
+              <select
+                className="select"
+                value={timeFilter}
+                onChange={(e) => setTimeFilter(e.target.value)}
+                aria-label="Filter by date posted"
+              >
+                <option value="All Time">All Time</option>
+                <option value="Last 24 hours">Last 24 hours</option>
+                <option value="Last 7 days">Last 7 days</option>
+                <option value="Last 30 days">Last 30 days</option>
+              </select>
+            </div>
+
+            <div className="history-filter-select history-filter-time">
+              <select
+                className="select"
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                aria-label="Filter by application status"
+              >
+                <option value="All">All Statuses</option>
+                {STATUS_OPTIONS.map((s) => (
+                  <option key={s.value} value={s.value}>{s.label}</option>
+                ))}
+              </select>
             </div>
           </div>
 
-          <div className="history-filter-select history-filter-work-mode">
-            <select
-              className="select"
-              value={workModeFilter}
-              onChange={(e) => setWorkModeFilter(e.target.value)}
-              aria-label="Filter by work mode"
+          <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", margin: "0 0 1rem 0", alignItems: "center" }}>
+            <button
+              type="button"
+              className={`btn-ghost btn-sm ${statusFilter === "All" && !followUpOnly ? "active" : ""}`}
+              onClick={() => { setStatusFilter("All"); setFollowUpOnly(false); }}
+              style={{ border: "1px solid var(--border)", borderRadius: 999, padding: "0.3rem 0.7rem" }}
             >
-              <option value="All">All Work Modes</option>
-              <option value="Remote">Remote</option>
-              <option value="Hybrid">Hybrid</option>
-              <option value="On-site">On-site</option>
-            </select>
-          </div>
-
-          <div className="history-filter-select history-filter-platform">
-            <select
-              className="select"
-              value={sourceFilter}
-              onChange={(e) => setSourceFilter(e.target.value)}
-              aria-label="Filter by platform"
+              All <span style={{ opacity: 0.7, marginLeft: 4 }}>{statusCounts.all || 0}</span>
+            </button>
+            {STATUS_OPTIONS.map((s) => (
+              <button
+                key={s.value}
+                type="button"
+                className="btn-ghost btn-sm"
+                onClick={() => { setStatusFilter(s.value); setFollowUpOnly(false); }}
+                style={{
+                  border: `1px solid ${statusFilter === s.value && !followUpOnly ? statusColor(s.value).border : "var(--border)"}`,
+                  borderRadius: 999,
+                  padding: "0.3rem 0.7rem",
+                  background: statusFilter === s.value && !followUpOnly ? statusColor(s.value).bg : "transparent",
+                  color: statusFilter === s.value && !followUpOnly ? statusColor(s.value).fg : "inherit",
+                }}
+              >
+                {s.label} <span style={{ opacity: 0.7, marginLeft: 4 }}>{statusCounts[s.value] || 0}</span>
+              </button>
+            ))}
+            <button
+              type="button"
+              className="btn-ghost btn-sm"
+              onClick={() => { setFollowUpOnly((v) => !v); setStatusFilter("All"); }}
+              style={{
+                border: `1px solid ${followUpOnly ? "rgba(245,158,11,0.45)" : "var(--border)"}`,
+                borderRadius: 999,
+                padding: "0.3rem 0.7rem",
+                background: followUpOnly ? "rgba(245,158,11,0.10)" : "transparent",
+                color: followUpOnly ? "#fbbf24" : "inherit",
+                marginLeft: "auto",
+              }}
+              title="Show jobs whose follow-up date is due"
             >
-              <option value="All">All Platforms</option>
-              {uniqueSources.map((s) => (
-                <option key={s as string} value={s as string}>
-                  {siteLabel(s as string)}
-                </option>
-              ))}
-            </select>
+              <Clock size={13} style={{ marginRight: 4, verticalAlign: "-2px" }} />
+              Due follow-up <span style={{ opacity: 0.8, marginLeft: 4 }}>{statusCounts.due || 0}</span>
+            </button>
           </div>
-
-          <div className="history-filter-select history-filter-time">
-            <select
-              className="select"
-              value={timeFilter}
-              onChange={(e) => setTimeFilter(e.target.value)}
-              aria-label="Filter by date posted"
-            >
-              <option value="All Time">All Time</option>
-              <option value="Last 24 hours">Last 24 hours</option>
-              <option value="Last 7 days">Last 7 days</option>
-              <option value="Last 30 days">Last 30 days</option>
-            </select>
-          </div>
-        </div>
+        </>
       )}
 
       {loading ? (
@@ -521,6 +748,7 @@ export default function HistoryTab({
                     <tr>
                       <th>Role &amp; Company</th>
                       <th>Location</th>
+                      <th>Status</th>
                       <th>Match</th>
                       <th className="th-actions">Actions</th>
                     </tr>
@@ -548,6 +776,25 @@ export default function HistoryTab({
                             </td>
                             <td className="job-location-cell">
                               {locationText || null}
+                            </td>
+                            <td>
+                              {(() => {
+                                const st = job.status || "saved";
+                                const c = statusColor(st);
+                                const due = isFollowUpDue(job);
+                                return (
+                                  <div style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-start" }}>
+                                    <span style={{ fontSize: "0.72rem", padding: "0.18rem 0.55rem", borderRadius: 999, background: c.bg, color: c.fg, border: `1px solid ${c.border}`, fontWeight: 600, whiteSpace: "nowrap" }}>
+                                      {STATUS_LABEL[st] || st}
+                                    </span>
+                                    {due && (
+                                      <span style={{ fontSize: "0.68rem", color: "#fbbf24", display: "inline-flex", alignItems: "center", gap: 4 }}>
+                                        <Clock size={11} /> Follow-up due
+                                      </span>
+                                    )}
+                                  </div>
+                                );
+                              })()}
                             </td>
                             <td>
                               {typeof job.match_score === "number" || tailoredResult?.score != null ? (
@@ -625,8 +872,64 @@ export default function HistoryTab({
 
                           {isExpanded && (
                             <tr className="history-detail-row">
-                              <td colSpan={4}>
+                              <td colSpan={5}>
                                 <div className="history-detail">
+                                  <div className="history-detail-col">
+                                    <span className="detail-label">Application tracking</span>
+                                    {(() => {
+                                      const draft = getDraft(job);
+                                      const st = draft.status || "saved";
+                                      const c = statusColor(st);
+                                      return (
+                                        <div style={{ display: "flex", flexDirection: "column", gap: "0.6rem" }}>
+                                          <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
+                                            <span style={{ fontSize: "0.72rem", padding: "0.18rem 0.55rem", borderRadius: 999, background: c.bg, color: c.fg, border: `1px solid ${c.border}`, fontWeight: 600 }}>
+                                              {STATUS_LABEL[st] || st}
+                                            </span>
+                                            {isFollowUpDue({ ...job, ...{ next_follow_up_at: fromLocalInput(draft.next_follow_up_at) || job.next_follow_up_at, status: st } }) && (
+                                              <span style={{ fontSize: "0.72rem", color: "#fbbf24", display: "inline-flex", alignItems: "center", gap: 4 }}>
+                                                <Clock size={12} /> Follow-up due
+                                              </span>
+                                            )}
+                                          </div>
+                                          <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: "0.78rem" }}>
+                                            <span style={{ color: "var(--foreground-muted)" }}>Status</span>
+                                            <select className="select" value={draft.status} onChange={(e) => setDraftField(job.id, "status", e.target.value)}>
+                                              {STATUS_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                                            </select>
+                                          </label>
+                                          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.5rem" }}>
+                                            <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: "0.78rem" }}>
+                                              <span style={{ color: "var(--foreground-muted)" }}>Applied at</span>
+                                              <input className="input" type="datetime-local" value={draft.applied_at} onChange={(e) => setDraftField(job.id, "applied_at", e.target.value)} />
+                                            </label>
+                                            <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: "0.78rem" }}>
+                                              <span style={{ color: "var(--foreground-muted)" }}>Next follow-up</span>
+                                              <input className="input" type="datetime-local" value={draft.next_follow_up_at} onChange={(e) => setDraftField(job.id, "next_follow_up_at", e.target.value)} />
+                                            </label>
+                                          </div>
+                                          <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: "0.78rem" }}>
+                                            <span style={{ color: "var(--foreground-muted)" }}>Last contacted</span>
+                                            <input className="input" type="datetime-local" value={draft.last_contacted_at} onChange={(e) => setDraftField(job.id, "last_contacted_at", e.target.value)} />
+                                          </label>
+                                          <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: "0.78rem" }}>
+                                            <span style={{ color: "var(--foreground-muted)" }}>Notes</span>
+                                            <textarea className="input" rows={3} placeholder="Interview notes, who you contacted, next steps..." value={draft.notes} onChange={(e) => setDraftField(job.id, "notes", e.target.value)} style={{ resize: "vertical" }} />
+                                          </label>
+                                          <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
+                                            <button type="button" className="btn-primary btn-sm" onClick={() => handleSaveTracking(job)} disabled={savingTrackingId === job.id}>
+                                              {savingTrackingId === job.id ? <span className="spinner" /> : <CheckCircle2 size={13} />}
+                                              {savingTrackingId === job.id ? "Saving..." : "Save tracking"}
+                                            </button>
+                                            {job.status_updated_at && (
+                                              <span style={{ fontSize: "0.72rem", color: "var(--foreground-muted)" }}>Updated {fmtDate(job.status_updated_at)}</span>
+                                            )}
+                                          </div>
+                                        </div>
+                                      );
+                                    })()}
+                                  </div>
+
                                   <div className="history-detail-col">
                                     <span className="detail-label">Job details</span>
                                     {job.posted_time && (

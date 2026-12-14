@@ -1,20 +1,30 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import text
+
 from app.core.database import engine
-from app.models import base as models
-from app.api.routes import router
-from app.api.pure_scraper_routes import router as pure_scraper_router
-from app.api.terminal_routes import router as terminal_router
+from app.models import Base  # ensures models are registered
+from app.routes.job_routes import router as job_router
+from app.routes.profile_routes import router as profile_router
+from app.routes.pure_scraper_routes import router as pure_scraper_router
+from app.routes.terminal_routes import router as terminal_router
 
 # Create DB tables
-models.Base.metadata.create_all(bind=engine)
+Base.metadata.create_all(bind=engine)
 
-from sqlalchemy import text
+# Lightweight startup migration for existing Postgres databases (no Alembic).
 with engine.begin() as conn:
     conn.execute(text("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS posted_time VARCHAR;"))
     conn.execute(text("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS contact_email VARCHAR;"))
     conn.execute(text("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS contact_phone VARCHAR;"))
     conn.execute(text("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS contact_website VARCHAR;"))
+    conn.execute(text("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS status VARCHAR DEFAULT 'saved';"))
+    conn.execute(text("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS applied_at TIMESTAMP WITH TIME ZONE;"))
+    conn.execute(text("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS last_contacted_at TIMESTAMP WITH TIME ZONE;"))
+    conn.execute(text("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS next_follow_up_at TIMESTAMP WITH TIME ZONE;"))
+    conn.execute(text("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS notes TEXT;"))
+    conn.execute(text("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS status_updated_at TIMESTAMP WITH TIME ZONE;"))
+    conn.execute(text("UPDATE jobs SET status = 'saved' WHERE status IS NULL;"))
     conn.execute(text("ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS full_name VARCHAR;"))
     conn.execute(text("ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS title VARCHAR;"))
     conn.execute(text("ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS location VARCHAR;"))
@@ -44,6 +54,7 @@ app.add_middleware(
     ],
 )
 
-app.include_router(router)
+app.include_router(job_router)
+app.include_router(profile_router)
 app.include_router(pure_scraper_router)
 app.include_router(terminal_router)

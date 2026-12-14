@@ -37,6 +37,10 @@ with engine.begin() as conn:
     conn.execute(text("ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS bio TEXT;"))
     conn.execute(text("ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS latex_template TEXT;"))
     conn.execute(text("ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW();"))
+    conn.execute(text("ALTER TABLE resume_versions ADD COLUMN IF NOT EXISTS source_filename VARCHAR;"))
+    conn.execute(text("ALTER TABLE resume_versions ADD COLUMN IF NOT EXISTS stored_name VARCHAR;"))
+    conn.execute(text("ALTER TABLE resume_versions ADD COLUMN IF NOT EXISTS mime_type VARCHAR;"))
+    conn.execute(text("ALTER TABLE resume_versions ADD COLUMN IF NOT EXISTS file_size INTEGER;"))
 
 app = FastAPI(title="Job Scraper API")
 

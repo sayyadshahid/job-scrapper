@@ -122,6 +122,120 @@ def _strip_code_fences(text: str) -> str:
     return text.strip()
 
 
+def _extract_latex_document(text: str) -> str:
+    """Return only the LaTeX document body from an LLM response."""
+    cleaned = _strip_code_fences(text)
+    start = cleaned.find("\\documentclass")
+    end = cleaned.rfind("\\end{document}")
+    if start != -1 and end != -1:
+        cleaned = cleaned[start:end + len("\\end{document}")]
+    return cleaned.strip()
+
+
+def generate_latex_resume(
+    resume_text: str,
+    profile: dict | None = None,
+    base_template: str = "",
+) -> str:
+    """Build a compilable LaTeX resume that faithfully represents ``resume_text``.
+
+    When ``base_template`` is a LaTeX document, its preamble/style is preserved
+    as a formatting base and only the body content is rewritten to match this
+    candidate. Otherwise a clean, ATS-friendly template is generated from scratch.
+    """
+    profile = profile or {}
+    base_template = (base_template or "").strip()
+    has_base = "\\documentclass" in base_template
+
+    if has_base:
+        format_instructions = (
+            "Preserve the ENTIRE preamble and visual style from the formatting base below "
+            "(documentclass, every package, colors, macros, title/header formatting, geometry, "
+            "spacing). Keep the same look and feel, but rewrite ALL body content so it "
+            "accurately represents THIS candidate. Remove any content from the base that does "
+            "not belong to this candidate."
+        )
+        base_section = (
+            "\nFORMATTING BASE (style reference only — do NOT copy its factual content):\n"
+            f"{base_template}\n"
+        )
+    else:
+        format_instructions = (
+            "Use a clean, professional, single-page style: letterpaper with small margins, a "
+            "centered name header with contact links, and section headings with a thin rule. "
+            "Load only standard packages such as geometry, enumitem, titlesec, xcolor, "
+            "hyperref and ulem."
+        )
+        base_section = ""
+
+    llm = get_llm(temperature=0.2)
+    prompt = PromptTemplate(
+        template=r"""You are an expert LaTeX resume writer. Produce a complete, one-page, ATS-friendly LaTeX resume that faithfully represents the candidate below.
+
+STRICT RULES:
+1. Return ONLY the complete, compilable LaTeX document. No markdown fences, no commentary.
+2. Use ONLY facts from the candidate profile and resume text. Never invent employers, job titles, dates, degrees, certifications, projects, metrics, or skills.
+3. Escape LaTeX special characters in all text: ampersand as \&, percent as \%, dollar as \$, hash as \#, underscore as \_, tilde as \textasciitilde, caret as \textasciicircum, backslash as \textbackslash.
+4. Keep the resume to ONE page. Tighten wording instead of overflowing.
+5. The output must compile with pdflatex.
+6. Include only the sections that have real content: Summary, Technical Skills, Experience, Projects, Education, Certifications/Awards.
+
+FORMATTING INSTRUCTIONS:
+{format_instructions}
+{base_section}
+CANDIDATE PROFILE:
+Name: {full_name}
+Title: {title}
+Location: {location}
+Email: {email}
+Phone: {phone}
+LinkedIn: {linkedin}
+GitHub: {github}
+Portfolio: {portfolio}
+Skills: {skills}
+Summary: {bio}
+
+RESUME TEXT (authoritative source):
+{resume_text}
+
+Return the complete LaTeX document now:""",
+        input_variables=[
+            "format_instructions",
+            "base_section",
+            "full_name",
+            "title",
+            "location",
+            "email",
+            "phone",
+            "linkedin",
+            "github",
+            "portfolio",
+            "skills",
+            "bio",
+            "resume_text",
+        ],
+    )
+    chain = prompt | llm | StrOutputParser()
+    result = chain.invoke(
+        {
+            "format_instructions": format_instructions,
+            "base_section": base_section,
+            "full_name": profile.get("full_name", "") or "",
+            "title": profile.get("title", "") or "",
+            "location": profile.get("location", "") or "",
+            "email": profile.get("email", "") or "",
+            "phone": profile.get("phone", "") or "",
+            "linkedin": profile.get("linkedin", "") or "",
+            "github": profile.get("github", "") or "",
+            "portfolio": profile.get("portfolio", "") or "",
+            "skills": profile.get("skills", "") or "",
+            "bio": profile.get("bio", "") or "",
+            "resume_text": resume_text or "",
+        }
+    )
+    return _extract_latex_document(result)
+
+
 def tailor_latex_resume(
     latex_template: str,
     job_title: str,

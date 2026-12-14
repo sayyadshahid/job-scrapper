@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import {
   AlertTriangle,
   BarChart3,
@@ -9,13 +9,25 @@ import {
   ChevronDown,
   Circle,
   Code2,
+  Download,
   FileText,
+  History,
   RotateCw,
   Save,
   Sparkles,
+  Trash2,
   Upload,
 } from "lucide-react";
-import { fetchProfile, saveProfile as saveProfileApi, parseResumeFile } from "../services/api";
+import {
+  fetchProfile,
+  saveProfile as saveProfileApi,
+  parseResumeFile,
+  fetchResumeHistory,
+  fetchResumeVersion,
+  deleteResumeVersion,
+  resumeVersionFileUrl,
+  type ResumeVersionSummary,
+} from "../services/api";
 import { DEFAULT_LATEX_TEMPLATE } from "../lib/defaultResume";
 
 interface ProfileData {
@@ -50,6 +62,18 @@ const emptyProfile: ProfileData = {
 
 const SKILL_PREVIEW_COUNT = 19;
 
+function formatVersionDate(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
 export default function ProfileTab({ onSaved }: { onSaved?: () => void }) {
   const [profile, setProfile] = useState<ProfileData>(emptyProfile);
   const [loading, setLoading] = useState(true);
@@ -65,6 +89,28 @@ export default function ProfileTab({ onSaved }: { onSaved?: () => void }) {
   const texInputRef = useRef<HTMLInputElement>(null);
   const lastFileRef = useRef<File | null>(null);
   const [fileName, setFileName] = useState<string | null>(null);
+  const [history, setHistory] = useState<ResumeVersionSummary[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [switchingId, setSwitchingId] = useState<number | null>(null);
+  const [historyNotice, setHistoryNotice] = useState<string | null>(null);
+
+  const loadHistory = useCallback(async () => {
+    setHistoryLoading(true);
+    setHistoryError(null);
+    try {
+      const versions = await fetchResumeHistory();
+      setHistory(versions);
+    } catch {
+      setHistoryError("Could not load resume history.");
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadHistory();
+  }, [loadHistory]);
 
   useEffect(() => {
     setLoading(true);
@@ -104,7 +150,10 @@ export default function ProfileTab({ onSaved }: { onSaved?: () => void }) {
     setParseError(null);
     setSkillsExpanded(false);
     try {
-      const parsed = await parseResumeFile(file);
+      const parsed = await parseResumeFile(
+        file,
+        profile.latex_template || DEFAULT_LATEX_TEMPLATE
+      );
       setProfile((prev) => ({
         ...prev,
         resume_text: parsed.resume_text || "",
@@ -118,7 +167,13 @@ export default function ProfileTab({ onSaved }: { onSaved?: () => void }) {
         portfolio: parsed.portfolio || "",
         skills: parsed.skills || "",
         bio: parsed.bio || "",
+        latex_template: parsed.latex_template || prev.latex_template,
       }));
+      // The upload is recorded immediately, so refresh history to show it.
+      void loadHistory();
+      if (parsed.source_filename) {
+        setFileName(parsed.source_filename);
+      }
     } catch (err: any) {
       console.error(err);
       const message =
@@ -160,12 +215,61 @@ export default function ProfileTab({ onSaved }: { onSaved?: () => void }) {
       await saveProfileApi(profile);
       setSaveStatus("saved");
       setLastSyncedAt(new Date());
+      setHistoryNotice(null);
       onSaved?.();
+      void loadHistory();
       setTimeout(() => setSaveStatus("idle"), 3500);
     } catch {
       setSaveStatus("error");
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleSwitchVersion = async (versionId: number) => {
+    setSwitchingId(versionId);
+    setHistoryError(null);
+    setHistoryNotice(null);
+    try {
+      const version = await fetchResumeVersion(versionId);
+      setProfile((prev) => ({
+        ...prev,
+        resume_text: version.resume_text || "",
+        full_name: version.full_name || "",
+        title: version.title || "",
+        location: version.location || "",
+        email: version.email || "",
+        phone: version.phone || "",
+        linkedin: version.linkedin || "",
+        github: version.github || "",
+        portfolio: version.portfolio || "",
+        skills: version.skills || "",
+        bio: version.bio || "",
+        latex_template: version.latex_template || prev.latex_template,
+      }));
+      setFileName(`History: ${version.full_name || "resume"}`);
+      setHistoryNotice(
+        `Loaded the resume from ${formatVersionDate(version.created_at)}. Click Save to make it active.`
+      );
+    } catch (e: any) {
+      setHistoryError(
+        e?.response?.data?.detail || e?.message || "Could not load that version."
+      );
+    } finally {
+      setSwitchingId(null);
+    }
+  };
+
+  const handleDeleteVersion = async (versionId: number) => {
+    if (!window.confirm("Delete this resume version from history?")) return;
+    setHistoryError(null);
+    try {
+      await deleteResumeVersion(versionId);
+      setHistory((prev) => prev.filter((version) => version.id !== versionId));
+    } catch (e: any) {
+      setHistoryError(
+        e?.response?.data?.detail || e?.message || "Could not delete that version."
+      );
     }
   };
 
@@ -426,11 +530,111 @@ export default function ProfileTab({ onSaved }: { onSaved?: () => void }) {
             <div className="profile-card-header">
               <div>
                 <h3 className="profile-card-title">
+                  <History size={16} className="profile-title-icon" />
+                  Resume History
+                </h3>
+                <p className="profile-card-subtitle">
+                  Every uploaded or saved resume is kept here with its
+                  keywords, LaTeX and original file. Switch to restore one.
+                </p>
+              </div>
+              <span className="matched-pill">{history.length}</span>
+            </div>
+
+            {historyLoading ? (
+              <div className="resume-history-loading">
+                <span className="spinner on-dark" />
+                <span>Loading history...</span>
+              </div>
+            ) : history.length === 0 ? (
+              <div className="profile-empty">
+                <History size={28} />
+                <p>
+                  No previous resumes yet. When you save a new resume, the old
+                  one is kept here so you can switch back.
+                </p>
+              </div>
+            ) : (
+              <ul className="resume-history-list">
+                {history.map((version) => (
+                  <li className="resume-history-item" key={version.id}>
+                    <div className="resume-history-meta">
+                      <span className="resume-history-name">
+                        {version.full_name || "Untitled resume"}
+                      </span>
+                      <span className="resume-history-sub">
+                        {version.title ? `${version.title} · ` : ""}
+                        {formatVersionDate(version.created_at)} ·{" "}
+                        {version.resume_chars.toLocaleString()} chars
+                      </span>
+                      {version.source_filename && (
+                        <span className="resume-history-file">
+                          {version.source_filename}
+                        </span>
+                      )}
+                    </div>
+                    <div className="resume-history-actions">
+                      <button
+                        type="button"
+                        className="btn-secondary btn-sm"
+                        onClick={() => handleSwitchVersion(version.id)}
+                        disabled={switchingId === version.id}
+                        title="Load this resume into the editor"
+                      >
+                        {switchingId === version.id ? (
+                          <span className="spinner on-dark" />
+                        ) : (
+                          <RotateCw size={12} />
+                        )}
+                        Switch
+                      </button>
+                      {version.has_file && (
+                        <a
+                          className="history-download"
+                          href={resumeVersionFileUrl(version.id)}
+                          title="Download the original uploaded file"
+                          aria-label="Download the original uploaded file"
+                        >
+                          <Download size={13} />
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        className="history-delete"
+                        onClick={() => handleDeleteVersion(version.id)}
+                        aria-label="Delete resume version"
+                        title="Delete this version"
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {historyNotice && (
+              <p className="history-notice" role="status">
+                {historyNotice}
+              </p>
+            )}
+            {historyError && (
+              <p className="history-notice error" role="alert">
+                {historyError}
+              </p>
+            )}
+          </div>
+
+          <div className="profile-card">
+            <div className="profile-card-header">
+              <div>
+                <h3 className="profile-card-title">
                   <Code2 size={16} className="profile-title-icon" />
                   LaTeX Resume Template
                 </h3>
                 <p className="profile-card-subtitle">
-                  Used by &quot;Tailor Resume&quot; on saved jobs.
+                  Used by &quot;Tailor Resume&quot;. Uploading a resume regenerates
+                  this to match it.
                 </p>
               </div>
               <span className="matched-pill">

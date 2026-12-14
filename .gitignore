@@ -60,6 +60,10 @@ Thumbs.db
 pgdata/
 postgres_data/
 
+# Uploaded resume files (stored on local disk)
+backend/uploads/
+uploads/
+
 # IDEs
 .idea/
 .vscode/

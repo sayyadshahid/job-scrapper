@@ -34,13 +34,66 @@ export const parseResume = async (resumeText: string) => {
   return res.data;
 };
 
-export const parseResumeFile = async (file: File) => {
+export const parseResumeFile = async (file: File, baseTemplate?: string) => {
   const form = new FormData();
   form.append('file', file);
+  if (baseTemplate) form.append('base_template', baseTemplate);
   const res = await api.post('/api/profile/parse-file', form, {
     headers: { 'Content-Type': 'multipart/form-data' },
   });
   return res.data;
+};
+
+export type ResumeVersionSummary = {
+  id: number;
+  full_name: string;
+  title: string;
+  created_at: string;
+  resume_chars: number;
+  has_latex: boolean;
+  source_filename: string;
+  has_file: boolean;
+};
+
+export type ResumeVersionDetail = {
+  id: number;
+  created_at: string;
+  resume_text: string;
+  full_name: string;
+  title: string;
+  location: string;
+  email: string;
+  phone: string;
+  linkedin: string;
+  github: string;
+  portfolio: string;
+  skills: string;
+  bio: string;
+  latex_template: string;
+  source_filename: string;
+  mime_type: string;
+  file_size: number;
+  has_file: boolean;
+};
+
+export const fetchResumeHistory = async (): Promise<ResumeVersionSummary[]> => {
+  const res = await api.get('/api/profile/history');
+  return res.data;
+};
+
+export const fetchResumeVersion = async (id: number): Promise<ResumeVersionDetail> => {
+  const res = await api.get(`/api/profile/history/${id}`);
+  return res.data;
+};
+
+export const deleteResumeVersion = async (id: number) => {
+  const res = await api.delete(`/api/profile/history/${id}`);
+  return res.data;
+};
+
+export const resumeVersionFileUrl = (id: number) => {
+  const base = api.defaults.baseURL || '';
+  return `${base}/api/profile/history/${id}/file`;
 };
 
 export const scrapeJobs = async (payload: any) => {

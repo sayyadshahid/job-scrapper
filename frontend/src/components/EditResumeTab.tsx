@@ -6,8 +6,10 @@ import {
   CheckCircle2,
   Download,
   FileText,
+  Redo2,
   Save,
   Sparkles,
+  Undo2,
   Upload,
   WandSparkles,
 } from "lucide-react";
@@ -81,16 +83,94 @@ export default function EditResumeTab({ onSaved }: { onSaved?: () => void }) {
 
   const jdInputRef = useRef<HTMLInputElement>(null);
   const compileSeq = useRef(0);
+  const latexHistoryRef = useRef<string[]>([]);
+  const latexHistoryIndexRef = useRef(-1);
+  const latexHistoryLastPushRef = useRef(0);
+  const [canUndo, setCanUndo] = useState(false);
+  const [canRedo, setCanRedo] = useState(false);
+
+  const syncLatexHistoryState = useCallback(() => {
+    setCanUndo(latexHistoryIndexRef.current > 0);
+    setCanRedo(latexHistoryIndexRef.current < latexHistoryRef.current.length - 1);
+  }, []);
+
+  const pushLatexHistory = useCallback((value: string, force = false) => {
+    const history = latexHistoryRef.current;
+    const index = latexHistoryIndexRef.current;
+    const current = index >= 0 ? history[index] : undefined;
+    if (current === value) {
+      syncLatexHistoryState();
+      return;
+    }
+
+    const now = Date.now();
+    // Coalesce rapid typing into a single undo step unless forced (programmatic changes).
+    const atTip = index === history.length - 1;
+    if (!force && atTip && index >= 0 && now - latexHistoryLastPushRef.current < 700) {
+      history[index] = value;
+      latexHistoryRef.current = history.slice(0, index + 1);
+      syncLatexHistoryState();
+      return;
+    }
+
+    const next = history.slice(0, index + 1);
+    next.push(value);
+    // Cap history to avoid unbounded growth.
+    const capped = next.length > 200 ? next.slice(next.length - 200) : next;
+    latexHistoryRef.current = capped;
+    latexHistoryIndexRef.current = capped.length - 1;
+    latexHistoryLastPushRef.current = now;
+    syncLatexHistoryState();
+  }, [syncLatexHistoryState]);
+
+  const applyLatex = useCallback((value: string, forceHistory = false) => {
+    setLatex(value);
+    pushLatexHistory(value, forceHistory);
+  }, [pushLatexHistory]);
+
+  const undoLatex = useCallback(() => {
+    const index = latexHistoryIndexRef.current;
+    if (index <= 0) return;
+    const nextIndex = index - 1;
+    latexHistoryIndexRef.current = nextIndex;
+    const value = latexHistoryRef.current[nextIndex] ?? "";
+    setLatex(value);
+    latexHistoryLastPushRef.current = 0;
+    syncLatexHistoryState();
+  }, [syncLatexHistoryState]);
+
+  const redoLatex = useCallback(() => {
+    const index = latexHistoryIndexRef.current;
+    if (index >= latexHistoryRef.current.length - 1) return;
+    const nextIndex = index + 1;
+    latexHistoryIndexRef.current = nextIndex;
+    const value = latexHistoryRef.current[nextIndex] ?? "";
+    setLatex(value);
+    latexHistoryLastPushRef.current = 0;
+    syncLatexHistoryState();
+  }, [syncLatexHistoryState]);
 
   useEffect(() => {
     fetchProfile()
       .then((data) => {
         const next: ProfileData = { ...emptyProfile, ...data };
         setProfile(next);
-        setLatex(next.latex_template || DEFAULT_LATEX_TEMPLATE);
+        const initialLatex = next.latex_template || DEFAULT_LATEX_TEMPLATE;
+        setLatex(initialLatex);
+        latexHistoryRef.current = [initialLatex];
+        latexHistoryIndexRef.current = 0;
+        latexHistoryLastPushRef.current = Date.now();
+        setCanUndo(false);
+        setCanRedo(false);
       })
       .catch(() => {
-        setLatex(DEFAULT_LATEX_TEMPLATE);
+        const fallback = DEFAULT_LATEX_TEMPLATE;
+        setLatex(fallback);
+        latexHistoryRef.current = [fallback];
+        latexHistoryIndexRef.current = 0;
+        latexHistoryLastPushRef.current = Date.now();
+        setCanUndo(false);
+        setCanRedo(false);
       })
       .finally(() => setLoading(false));
   }, []);
@@ -192,7 +272,7 @@ export default function EditResumeTab({ onSaved }: { onSaved?: () => void }) {
         company: jdCompany,
         latex_template: latex,
       });
-      setLatex(result.latex_template);
+      applyLatex(result.latex_template, true);
       setProfile((prev) => ({ ...prev, latex_template: result.latex_template }));
       setAts({ score: result.ats_score, missing: result.ats_missing });
     } catch (e: any) {
@@ -274,12 +354,46 @@ export default function EditResumeTab({ onSaved }: { onSaved?: () => void }) {
               <FileText size={16} className="profile-title-icon" />
               LaTeX code
             </h3>
-            <span className="matched-pill">{latex.length.toLocaleString()} chars</span>
+            <div className="latex-editor-tools">
+              <button
+                type="button"
+                className="btn-secondary btn-sm btn-icon"
+                onClick={undoLatex}
+                disabled={!canUndo}
+                title="Undo (Ctrl/Cmd+Z)"
+                aria-label="Undo"
+              >
+                <Undo2 size={14} />
+              </button>
+              <button
+                type="button"
+                className="btn-secondary btn-sm btn-icon"
+                onClick={redoLatex}
+                disabled={!canRedo}
+                title="Redo (Ctrl/Cmd+Y)"
+                aria-label="Redo"
+              >
+                <Redo2 size={14} />
+              </button>
+              <span className="matched-pill">{latex.length.toLocaleString()} chars</span>
+            </div>
           </div>
           <textarea
             className="latex-editor edit-resume-editor"
             value={latex}
-            onChange={(e) => setLatex(e.target.value)}
+            onChange={(e) => applyLatex(e.target.value)}
+            onKeyDown={(e) => {
+              const mod = e.metaKey || e.ctrlKey;
+              if (!mod) return;
+              const key = e.key.toLowerCase();
+              if (key === "z" && !e.shiftKey) {
+                e.preventDefault();
+                undoLatex();
+              } else if (key === "y" || (key === "z" && e.shiftKey)) {
+                e.preventDefault();
+                redoLatex();
+              }
+            }}
             placeholder="Paste your LaTeX resume code here..."
             spellCheck={false}
           />

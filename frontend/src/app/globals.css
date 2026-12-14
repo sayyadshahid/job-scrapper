@@ -213,6 +213,7 @@ textarea {
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
+  text-decoration: none;
   transition: background-color 0.15s ease, color 0.15s ease;
 }
 
@@ -263,6 +264,7 @@ textarea {
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
+  text-decoration: none;
   transition: background-color 0.15s ease;
 }
 
@@ -2557,6 +2559,12 @@ td {
 .edit-resume-editor {
   height: 660px;
   min-height: 480px;
+}
+
+.latex-editor-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .preview-tools {

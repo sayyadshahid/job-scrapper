@@ -1,0 +1,462 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Download,
+  FileText,
+  Save,
+  Sparkles,
+  Upload,
+  WandSparkles,
+} from "lucide-react";
+import {
+  compileLatex,
+  extractTextFile,
+  fetchProfile,
+  saveProfile as saveProfileApi,
+  tailorResumeToJd,
+} from "../services/api";
+import { DEFAULT_LATEX_TEMPLATE } from "../lib/defaultResume";
+
+interface ProfileData {
+  resume_text: string;
+  full_name: string;
+  title: string;
+  location: string;
+  email: string;
+  phone: string;
+  linkedin: string;
+  github: string;
+  portfolio: string;
+  skills: string;
+  bio: string;
+  latex_template: string;
+}
+
+const emptyProfile: ProfileData = {
+  resume_text: "",
+  full_name: "",
+  title: "",
+  location: "",
+  email: "",
+  phone: "",
+  linkedin: "",
+  github: "",
+  portfolio: "",
+  skills: "",
+  bio: "",
+  latex_template: "",
+};
+
+type PreviewState = "idle" | "compiling" | "ready" | "error";
+
+const PREVIEW_DELAY_MS = 900;
+
+export default function EditResumeTab({ onSaved }: { onSaved?: () => void }) {
+  const [profile, setProfile] = useState<ProfileData>(emptyProfile);
+  const [latex, setLatex] = useState("");
+  const [loading, setLoading] = useState(true);
+
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
+
+  const [previewState, setPreviewState] = useState<PreviewState>("idle");
+  const [previewError, setPreviewError] = useState("");
+  const [pdfUrl, setPdfUrl] = useState<string | null>(null);
+  const [downloading, setDownloading] = useState(false);
+
+  const [jdText, setJdText] = useState("");
+  const [jdTitle, setJdTitle] = useState("");
+  const [jdCompany, setJdCompany] = useState("");
+  const [jdFile, setJdFile] = useState<string | null>(null);
+  const [extracting, setExtracting] = useState(false);
+  const [tailoring, setTailoring] = useState(false);
+  const [tailorError, setTailorError] = useState<string | null>(null);
+  const [ats, setAts] = useState<{ score: number | null; missing: string } | null>(null);
+  const [jdDragging, setJdDragging] = useState(false);
+
+  const jdInputRef = useRef<HTMLInputElement>(null);
+  const pdfUrlRef = useRef<string | null>(null);
+  const compileSeq = useRef(0);
+
+  useEffect(() => {
+    fetchProfile()
+      .then((data) => {
+        const next: ProfileData = { ...emptyProfile, ...data };
+        setProfile(next);
+        setLatex(next.latex_template || DEFAULT_LATEX_TEMPLATE);
+      })
+      .catch(() => {
+        setLatex(DEFAULT_LATEX_TEMPLATE);
+      })
+      .finally(() => setLoading(false));
+  }, []);
+
+  // Free the last object URL when the component unmounts.
+  useEffect(() => {
+    return () => {
+      if (pdfUrlRef.current) URL.revokeObjectURL(pdfUrlRef.current);
+    };
+  }, []);
+
+  const compilePreview = useCallback(async (source: string) => {
+    if (!source.trim()) return;
+    const seq = ++compileSeq.current;
+    setPreviewState("compiling");
+    setPreviewError("");
+    try {
+      const { blob } = await compileLatex(source);
+      if (seq !== compileSeq.current) return;
+      const url = URL.createObjectURL(blob);
+      if (pdfUrlRef.current) URL.revokeObjectURL(pdfUrlRef.current);
+      pdfUrlRef.current = url;
+      setPdfUrl(url);
+      setPreviewState("ready");
+    } catch (e: any) {
+      if (seq !== compileSeq.current) return;
+      setPreviewError(e?.message || "Could not compile the preview.");
+      setPreviewState("error");
+    }
+  }, []);
+
+  // Recompile a little after the user stops typing to keep the preview live.
+  useEffect(() => {
+    if (loading || !latex.trim()) return;
+    const timer = setTimeout(() => void compilePreview(latex), PREVIEW_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [latex, loading, compilePreview]);
+
+  const handleSave = async () => {
+    setSaving(true);
+    setNotice(null);
+    try {
+      await saveProfileApi({ ...profile, latex_template: latex });
+      setProfile((prev) => ({ ...prev, latex_template: latex }));
+      setNotice({ kind: "ok", text: "Saved. This is now your active resume." });
+      onSaved?.();
+    } catch (e: any) {
+      setNotice({
+        kind: "error",
+        text: e?.response?.data?.detail || e?.message || "Could not save the resume.",
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDownloadPdf = async () => {
+    setDownloading(true);
+    setNotice(null);
+    try {
+      const { blob } = await compileLatex(latex);
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `${(profile.full_name || "resume").replace(/\s+/g, "_")}.pdf`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+    } catch (e: any) {
+      setNotice({ kind: "error", text: e?.message || "Could not build the PDF." });
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  const handleJdFile = async (file: File) => {
+    setExtracting(true);
+    setTailorError(null);
+    setJdFile(file.name);
+    try {
+      const data = await extractTextFile(file);
+      setJdText(data.text || "");
+      if (!data.text?.trim()) {
+        setTailorError("No readable text found in that file.");
+      }
+    } catch (e: any) {
+      setTailorError(
+        e?.response?.data?.detail || e?.message || "Could not read the job description file."
+      );
+    } finally {
+      setExtracting(false);
+    }
+  };
+
+  const handleTailor = async () => {
+    if (!jdText.trim()) {
+      setTailorError("Paste or upload a job description first.");
+      return;
+    }
+    setTailoring(true);
+    setTailorError(null);
+    setAts(null);
+    setNotice(null);
+    try {
+      const result = await tailorResumeToJd({
+        job_description: jdText,
+        job_title: jdTitle,
+        company: jdCompany,
+        latex_template: latex,
+      });
+      setLatex(result.latex_template);
+      setProfile((prev) => ({ ...prev, latex_template: result.latex_template }));
+      setAts({ score: result.ats_score, missing: result.ats_missing });
+    } catch (e: any) {
+      setTailorError(
+        e?.response?.data?.detail || e?.message || "Could not tailor the resume."
+      );
+    } finally {
+      setTailoring(false);
+    }
+  };
+
+  return (
+    <div className="edit-resume-page">
+      <div className="edit-resume-header">
+        <div className="page-header-text">
+          <div className="page-title-row">
+            <h2 className="results-title">Edit Resume</h2>
+            <span className="matched-pill">{latex.length.toLocaleString()} chars</span>
+          </div>
+          <p className="results-sub">
+            Edit the LaTeX on the left, watch the preview on the right, and tailor
+            the current resume to any job description.
+          </p>
+        </div>
+        <div className="page-header-actions">
+          {notice && (
+            <span className={`edit-resume-notice ${notice.kind}`} role="status">
+              {notice.kind === "ok" ? <CheckCircle2 size={13} /> : <AlertTriangle size={13} />}
+              {notice.text}
+            </span>
+          )}
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={handleDownloadPdf}
+            disabled={downloading || loading || !latex.trim()}
+          >
+            {downloading ? <span className="spinner on-dark" /> : <Download size={14} />}
+            Download PDF
+          </button>
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={handleSave}
+            disabled={saving || loading || !latex.trim()}
+          >
+            {saving ? <span className="spinner on-dark" /> : <Save size={14} />}
+            {saving ? "Saving..." : "Save"}
+          </button>
+        </div>
+      </div>
+
+      <section className="edit-resume-card tailor-card">
+        <div className="edit-resume-card-header">
+          <div>
+            <h3 className="profile-card-title">
+              <WandSparkles size={16} className="profile-title-icon" />
+              Tailor to a job description
+            </h3>
+            <p className="profile-card-subtitle">
+              Upload or paste a JD. Your current resume is rewritten to match it —
+              review the preview, then Save.
+            </p>
+          </div>
+          {ats && (
+            <span
+              className={`matched-pill ${ats.score !== null && ats.score >= 70 ? "strong" : ""}`}
+            >
+              {ats.score !== null ? `ATS ${ats.score}%` : "ATS scored"}
+            </span>
+          )}
+        </div>
+
+        <div
+          className={`jd-dropzone ${jdDragging ? "dragging" : ""}`}
+          role="button"
+          tabIndex={0}
+          aria-busy={extracting}
+          onClick={() => jdInputRef.current?.click()}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              jdInputRef.current?.click();
+            }
+          }}
+          onDragOver={(e) => {
+            e.preventDefault();
+            setJdDragging(true);
+          }}
+          onDragLeave={() => setJdDragging(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setJdDragging(false);
+            const file = e.dataTransfer.files?.[0];
+            if (file) void handleJdFile(file);
+          }}
+        >
+          {extracting ? <span className="spinner on-dark" /> : <Upload size={15} />}
+          <span>
+            {extracting
+              ? "Reading job description..."
+              : jdFile
+                ? jdFile
+                : "Drop a job description file here, or click to upload (PDF, DOCX, TXT)"}
+          </span>
+          <input
+            type="file"
+            ref={jdInputRef}
+            accept=".pdf,.docx,.txt,.rtf"
+            style={{ display: "none" }}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) void handleJdFile(file);
+              e.target.value = "";
+            }}
+          />
+        </div>
+
+        <textarea
+          className="jd-textarea"
+          value={jdText}
+          onChange={(e) => setJdText(e.target.value)}
+          placeholder="…or paste the job description here."
+          spellCheck={false}
+        />
+
+        <div className="jd-footer">
+          <div className="jd-meta-inputs">
+            <input
+              className="input"
+              value={jdTitle}
+              onChange={(e) => setJdTitle(e.target.value)}
+              placeholder="Job title (optional)"
+              aria-label="Job title"
+            />
+            <input
+              className="input"
+              value={jdCompany}
+              onChange={(e) => setJdCompany(e.target.value)}
+              placeholder="Company (optional)"
+              aria-label="Company"
+            />
+            <span className="sync-note">{jdText.length.toLocaleString()} chars</span>
+          </div>
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={handleTailor}
+            disabled={tailoring || extracting || !jdText.trim() || !latex.trim()}
+          >
+            {tailoring ? <span className="spinner on-dark" /> : <Sparkles size={14} />}
+            {tailoring ? "Tailoring..." : "Tailor resume"}
+          </button>
+        </div>
+
+        {tailoring && (
+          <p className="field-note">
+            Rewriting your resume for this job (this can take 20–40 seconds)…
+          </p>
+        )}
+        {tailorError && (
+          <div className="inline-error" role="alert">
+            <AlertTriangle size={15} />
+            <div className="inline-error-body">
+              <strong>Could not tailor the resume</strong>
+              <span>{tailorError}</span>
+            </div>
+          </div>
+        )}
+        {ats && !tailoring && (
+          <div className="ats-result">
+            <div className="ats-score-line">
+              <span className="ats-label">ATS match</span>
+              <span className="ats-score">{ats.score !== null ? `${ats.score}%` : "—"}</span>
+            </div>
+            {ats.missing && (
+              <p className="ats-missing">
+                <strong>Still missing:</strong> {ats.missing}
+              </p>
+            )}
+          </div>
+        )}
+      </section>
+
+      <div className="edit-resume-grid">
+        <section className="edit-resume-pane">
+          <div className="edit-resume-pane-header">
+            <h3 className="profile-card-title">
+              <FileText size={16} className="profile-title-icon" />
+              LaTeX code
+            </h3>
+            <span className="matched-pill">{latex.length.toLocaleString()} chars</span>
+          </div>
+          <textarea
+            className="latex-editor edit-resume-editor"
+            value={latex}
+            onChange={(e) => setLatex(e.target.value)}
+            placeholder="Paste your LaTeX resume code here..."
+            spellCheck={false}
+          />
+        </section>
+
+        <section className="edit-resume-pane">
+          <div className="edit-resume-pane-header">
+            <h3 className="profile-card-title">
+              <FileText size={16} className="profile-title-icon" />
+              Preview
+            </h3>
+            <div className="preview-tools">
+              <span className={`preview-status ${previewState}`}>
+                {previewState === "compiling" && <span className="spinner on-dark" />}
+                {previewState === "ready" && <CheckCircle2 size={12} />}
+                {previewState === "error" && <AlertTriangle size={12} />}
+                {previewState === "compiling"
+                  ? "Compiling"
+                  : previewState === "ready"
+                    ? "Up to date"
+                    : previewState === "error"
+                      ? "Compile error"
+                      : "No preview"}
+              </span>
+              <button
+                type="button"
+                className="btn-secondary btn-sm"
+                onClick={() => void compilePreview(latex)}
+                disabled={previewState === "compiling" || !latex.trim()}
+              >
+                Refresh
+              </button>
+            </div>
+          </div>
+
+          <div className="resume-preview">
+            {previewState === "error" ? (
+              <div className="resume-preview-message error" role="alert">
+                <AlertTriangle size={22} />
+                <p>LaTeX failed to compile.</p>
+                <pre>{previewError}</pre>
+              </div>
+            ) : pdfUrl ? (
+              <iframe title="Resume preview" src={pdfUrl} className="resume-preview-frame" />
+            ) : (
+              <div className="resume-preview-message">
+                <FileText size={26} />
+                <p>{previewState === "compiling" ? "Building preview..." : "Your PDF preview will appear here."}</p>
+              </div>
+            )}
+            {previewState === "compiling" && pdfUrl && (
+              <div className="resume-preview-overlay">
+                <span className="spinner on-dark" />
+              </div>
+            )}
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+}

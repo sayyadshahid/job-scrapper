@@ -3,13 +3,14 @@ import io
 import os
 
 from fastapi import HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from sqlalchemy.orm import Session
 
 from app.models.resume_version import ResumeVersion
 from app.models.user_profile import UserProfile
-from app.schemas.profile import ProfileSchema
+from app.schemas.profile import ProfileSchema, TailorResumeRequest
 from app.services import llm
+from app.services import latex as latex_service
 from app.core import storage
 from app.core.utils import sanitize_text
 
@@ -290,3 +291,140 @@ async def parse_resume_file(
     result["version_id"] = version_id
     result["source_filename"] = source_filename
     return result
+
+
+async def extract_document_text(file: UploadFile) -> dict:
+    """Extract plain text from an uploaded document (used for job descriptions)."""
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+
+    try:
+        text = _extract_text_from_file(file.filename or "", content)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Could not read the file: {e}")
+
+    text = sanitize_text(text)
+    if not text.strip():
+        raise HTTPException(status_code=400, detail="No readable text found in that file.")
+
+    return {
+        "text": text,
+        "filename": sanitize_text(os.path.basename(file.filename or ""))[:255],
+    }
+
+
+def compile_resume_latex(latex: str) -> Response:
+    """Compile LaTeX to PDF and return it inline for the live preview."""
+    latex = sanitize_text(latex or "")
+    if not latex.strip():
+        raise HTTPException(status_code=400, detail="LaTeX source is empty.")
+
+    pdf_bytes, error = latex_service.compile_latex_to_pdf(latex)
+    if not pdf_bytes:
+        raise HTTPException(
+            status_code=422,
+            detail={"message": "LaTeX failed to compile.", "log": (error or "")[:6000]},
+        )
+
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": 'inline; filename="resume_preview.pdf"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+def _score_value(value) -> int | None:
+    try:
+        return int(round(float(value)))
+    except (TypeError, ValueError):
+        return None
+
+
+def tailor_resume_to_jd(request: TailorResumeRequest, db: Session) -> dict:
+    """Tailor the current resume to a pasted/uploaded job description (no save)."""
+    profile = db.query(UserProfile).first()
+
+    latex_template = sanitize_text(request.latex_template or "")
+    if not latex_template.strip() and profile:
+        latex_template = sanitize_text(profile.latex_template or "")
+    if not latex_template.strip():
+        raise HTTPException(
+            status_code=400,
+            detail="Add a LaTeX resume first, then tailor it to a job description.",
+        )
+
+    job_title = sanitize_text(request.job_title or "")[:200]
+    company = sanitize_text(request.company or "")[:200]
+    jd = sanitize_text(request.job_description or "")[:8000]
+    if len(jd.strip()) < 40:
+        raise HTTPException(
+            status_code=400,
+            detail="Paste or upload a job description (at least a few lines).",
+        )
+
+    resume_text = sanitize_text(profile.resume_text or "") if profile else ""
+
+    missing_keywords = ""
+    if resume_text:
+        try:
+            current_match = llm.analyze_resume_match(jd, resume_text)
+            missing_keywords = str(current_match.get("missing_keywords", "") or "")
+        except Exception as e:
+            print(f"Pre-tailor match analysis failed: {e}")
+
+    try:
+        tailored = llm.tailor_latex_resume(
+            latex_template=latex_template,
+            job_title=job_title,
+            company=company,
+            job_description=jd,
+            resume_text=resume_text,
+            missing_keywords=missing_keywords,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"AI tailoring failed: {e}")
+
+    if not tailored.strip():
+        raise HTTPException(status_code=502, detail="AI tailoring returned an empty resume.")
+
+    # Score the tailored resume and, when weak, run a second pass on the gaps.
+    ats_score: int | None = None
+    ats_missing = ""
+    try:
+        match = llm.analyze_resume_match(jd, tailored)
+        ats_score = _score_value(match.get("score"))
+        ats_missing = str(match.get("missing_keywords", "") or "")
+
+        if ats_score is not None and ats_score < 70 and ats_missing:
+            try:
+                tailored2 = llm.tailor_latex_resume(
+                    latex_template=tailored,
+                    job_title=job_title,
+                    company=company,
+                    job_description=jd,
+                    resume_text=resume_text,
+                    missing_keywords=ats_missing,
+                )
+                match2 = llm.analyze_resume_match(jd, tailored2)
+                score2 = _score_value(match2.get("score"))
+                if score2 is not None and score2 >= ats_score:
+                    tailored = tailored2
+                    ats_score = score2
+                    ats_missing = str(match2.get("missing_keywords", "") or "")
+            except Exception as e:
+                print(f"Second-pass tailoring failed, keeping first pass: {e}")
+    except Exception as e:
+        print(f"ATS re-score failed: {e}")
+
+    return {
+        "latex_template": tailored,
+        "ats_score": ats_score,
+        "ats_missing": ats_missing,
+        "compile_error": "",
+    }

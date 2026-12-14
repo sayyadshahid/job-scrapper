@@ -62,3 +62,26 @@ class ResumeVersionDetail(ProfileSchema):
     has_file: bool = False
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class JdTextResponse(BaseModel):
+    text: str = ""
+    filename: str = ""
+
+
+class CompileLatexRequest(BaseModel):
+    latex: str
+
+
+class TailorResumeRequest(BaseModel):
+    job_description: str
+    job_title: str = ""
+    company: str = ""
+    latex_template: str = ""
+
+
+class TailorResumeResponse(BaseModel):
+    latex_template: str
+    ats_score: int | None = None
+    ats_missing: str = ""
+    compile_error: str = ""

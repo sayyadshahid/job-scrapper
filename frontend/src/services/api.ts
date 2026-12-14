@@ -24,6 +24,7 @@ export const saveProfile = async (profile: {
   portfolio?: string;
   skills?: string;
   bio?: string;
+  latex_template?: string;
 }) => {
   const res = await api.post('/api/profile', profile);
   return res.data;
@@ -94,6 +95,60 @@ export const deleteResumeVersion = async (id: number) => {
 export const resumeVersionFileUrl = (id: number) => {
   const base = api.defaults.baseURL || '';
   return `${base}/api/profile/history/${id}/file`;
+};
+
+export const extractTextFile = async (
+  file: File
+): Promise<{ text: string; filename: string }> => {
+  const form = new FormData();
+  form.append('file', file);
+  const res = await api.post('/api/profile/extract-text', form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  });
+  return res.data;
+};
+
+export type TailorResumeResult = {
+  latex_template: string;
+  ats_score: number | null;
+  ats_missing: string;
+  compile_error: string;
+};
+
+export const tailorResumeToJd = async (payload: {
+  job_description: string;
+  job_title?: string;
+  company?: string;
+  latex_template?: string;
+}): Promise<TailorResumeResult> => {
+  const res = await api.post('/api/profile/tailor', payload);
+  return res.data;
+};
+
+export const compileLatex = async (
+  latex: string
+): Promise<{ blob: Blob }> => {
+  try {
+    const res = await api.post('/api/profile/compile', { latex }, { responseType: 'blob' });
+    return { blob: res.data as Blob };
+  } catch (error: any) {
+    const data = error?.response?.data;
+    let detail = 'LaTeX failed to compile.';
+    if (data instanceof Blob) {
+      try {
+        const parsed = JSON.parse(await data.text());
+        const d = parsed?.detail;
+        detail = (d && (d.log || d.message)) || d || detail;
+      } catch {
+        /* ignore */
+      }
+    } else if (typeof data?.detail === 'string') {
+      detail = data.detail;
+    } else if (data?.detail) {
+      detail = data.detail.log || data.detail.message || detail;
+    }
+    throw new Error(detail);
+  }
 };
 
 export const scrapeJobs = async (payload: any) => {

@@ -6,12 +6,16 @@ from sqlalchemy.orm import Session
 from app.controllers import profile_controller
 from app.core.database import get_db
 from app.schemas.profile import (
+    CompileLatexRequest,
+    JdTextResponse,
     ProfileSchema,
     ResumeParseFileResponse,
     ResumeParseRequest,
     ResumeParseResponse,
     ResumeVersionDetail,
     ResumeVersionSummary,
+    TailorResumeRequest,
+    TailorResumeResponse,
 )
 
 router = APIRouter()
@@ -61,3 +65,18 @@ def get_resume_file(version_id: int, db: Session = Depends(get_db)):
 @router.delete("/api/profile/history/{version_id}")
 def delete_resume_version(version_id: int, db: Session = Depends(get_db)):
     return profile_controller.delete_resume_version(version_id, db)
+
+
+@router.post("/api/profile/extract-text", response_model=JdTextResponse)
+async def extract_document_text(file: UploadFile = File(...)):
+    return await profile_controller.extract_document_text(file)
+
+
+@router.post("/api/profile/compile")
+def compile_latex(request: CompileLatexRequest):
+    return profile_controller.compile_resume_latex(request.latex)
+
+
+@router.post("/api/profile/tailor", response_model=TailorResumeResponse)
+def tailor_resume(request: TailorResumeRequest, db: Session = Depends(get_db)):
+    return profile_controller.tailor_resume_to_jd(request, db)

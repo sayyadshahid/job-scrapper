@@ -1,8 +1,3 @@
-import os
-import re
-import shutil
-import subprocess
-import tempfile
 from datetime import datetime, timezone
 
 import requests
@@ -15,9 +10,8 @@ from app.models.user_profile import UserProfile
 from app.schemas.job import JobTrackingUpdate, SaveJobsRequest
 from app.schemas.scraper import ScrapeRequest
 from app.services import llm, scraper
+from app.services.latex import compile_latex_to_pdf, safe_filename
 from app.core.utils import sanitize_text
-
-
 
 
 def _fetch_full_job_description(url: str) -> str:
@@ -34,53 +28,6 @@ def _fetch_full_job_description(url: str) -> str:
     except Exception as e:
         print(f"Failed to fetch full JD from {url}: {e}")
         return ""
-
-
-def _compile_latex_to_pdf(latex: str) -> tuple[bytes | None, str]:
-    """Compile a LaTeX document to PDF in an isolated temp dir (no shell escape)."""
-    workdir = tempfile.mkdtemp(prefix="resume_")
-    try:
-        with open(os.path.join(workdir, "tailored_resume.tex"), "w", encoding="utf-8") as f:
-            f.write(latex)
-
-        error = ""
-        # Run twice so internal references/links resolve.
-        for _ in range(2):
-            proc = subprocess.run(
-                [
-                    "pdflatex",
-                    "-no-shell-escape",
-                    "-interaction=nonstopmode",
-                    "-halt-on-error",
-                    "tailored_resume.tex",
-                ],
-                cwd=workdir,
-                capture_output=True,
-                text=True,
-                timeout=120,
-            )
-            if proc.returncode != 0:
-                error = (proc.stdout or "") + "\n" + (proc.stderr or "")
-                break
-
-        pdf_path = os.path.join(workdir, "tailored_resume.pdf")
-        if os.path.exists(pdf_path):
-            with open(pdf_path, "rb") as f:
-                return f.read(), ""
-        return None, error.strip() or "pdflatex did not produce a PDF."
-    except subprocess.TimeoutExpired:
-        return None, "LaTeX compilation timed out."
-    except FileNotFoundError:
-        return None, "pdflatex is not installed on the server."
-    except Exception as e:
-        return None, str(e)
-    finally:
-        shutil.rmtree(workdir, ignore_errors=True)
-
-
-def _safe_filename(text: str, limit: int = 40) -> str:
-    cleaned = re.sub(r"[^A-Za-z0-9]+", "_", text or "").strip("_")
-    return cleaned[:limit] or "resume"
 
 
 def scrape_jobs(request: ScrapeRequest):
@@ -262,11 +209,11 @@ def tailor_resume(job_id: int, db: Session) -> tuple[bytes, str, dict[str, str]]
     except Exception as e:
         print(f"ATS re-score failed: {e}")
 
-    pdf_bytes, compile_error = _compile_latex_to_pdf(tailored)
+    pdf_bytes, compile_error = compile_latex_to_pdf(tailored)
 
-    title_part = _safe_filename(job.title or "")
-    company_part = _safe_filename(job.company or "", 25)
-    name_part = _safe_filename(profile.full_name or "", 30) if profile and profile.full_name else ""
+    title_part = safe_filename(job.title or "")
+    company_part = safe_filename(job.company or "", 25)
+    name_part = safe_filename(profile.full_name or "", 30) if profile and profile.full_name else ""
     name_parts = [part for part in (name_part, title_part, company_part) if part and part != "resume"]
     filename_base = "_".join(name_parts) or "tailored_resume"
 

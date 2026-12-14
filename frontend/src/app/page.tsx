@@ -1,16 +1,17 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Briefcase, History, Search, TerminalSquare, User, Zap } from "lucide-react";
+import { Briefcase, FilePenLine, History, Search, TerminalSquare, User, Zap } from "lucide-react";
 import ScraperCriteria from "../components/ScraperCriteria";
 import ProfileTab from "../components/ProfileTab";
 import HistoryTab from "../components/HistoryTab";
 import SearchResults from "../components/SearchResults";
 import PureScraperTab from "../components/PureScraperTab";
 import TerminalPanel from "../components/TerminalPanel";
+import EditResumeTab from "../components/EditResumeTab";
 import { fetchProfile, fetchSavedJobs, scrapeJobs } from "../services/api";
 
-type Tab = "search" | "history" | "profile" | "pure-scraper";
+type Tab = "search" | "history" | "edit-resume" | "profile" | "pure-scraper";
 
 interface SessionContext {
   role: string;
@@ -144,6 +145,16 @@ export default function Home() {
             <button
               type="button"
               role="tab"
+              aria-selected={activeTab === "edit-resume"}
+              className={`nav-tab ${activeTab === "edit-resume" ? "active" : ""}`}
+              onClick={() => setActiveTab("edit-resume")}
+            >
+              <FilePenLine size={14} />
+              Edit Resume
+            </button>
+            <button
+              type="button"
+              role="tab"
               aria-selected={activeTab === "profile"}
               className={`nav-tab ${activeTab === "profile" ? "active" : ""}`}
               onClick={() => setActiveTab("profile")}
@@ -212,6 +223,8 @@ export default function Home() {
         </div>
       ) : activeTab === "history" ? (
         <HistoryTab onCountChange={refreshSavedCount} />
+      ) : activeTab === "edit-resume" ? (
+        <EditResumeTab onSaved={refreshProfileName} />
       ) : activeTab === "profile" ? (
         <ProfileTab onSaved={refreshProfileName} />
       ) : (

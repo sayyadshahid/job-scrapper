@@ -52,3 +52,27 @@ def compile_latex_to_pdf(latex: str) -> tuple[bytes | None, str]:
 def safe_filename(text: str, limit: int = 40) -> str:
     cleaned = re.sub(r"[^A-Za-z0-9]+", "_", text or "").strip("_")
     return cleaned[:limit] or "resume"
+
+
+def render_pdf_pages(pdf_bytes: bytes, scale: float = 2.0, max_pages: int = 5) -> list[bytes]:
+    """Rasterise PDF pages to PNG bytes for a read-only, non-interactive preview."""
+    import io
+
+    import pypdfium2 as pdfium
+
+    pages: list[bytes] = []
+    document = pdfium.PdfDocument(pdf_bytes)
+    try:
+        for index in range(min(len(document), max_pages)):
+            bitmap = document[index].render(scale=scale)
+            try:
+                image = bitmap.to_pil()
+                buffer = io.BytesIO()
+                image.save(buffer, format="PNG", optimize=True)
+                pages.append(buffer.getvalue())
+            finally:
+                bitmap.close()
+    finally:
+        document.close()
+    return pages
+

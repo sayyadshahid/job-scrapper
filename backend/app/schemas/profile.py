@@ -85,3 +85,8 @@ class TailorResumeResponse(BaseModel):
     ats_score: int | None = None
     ats_missing: str = ""
     compile_error: str = ""
+
+
+class LatexPreviewResponse(BaseModel):
+    pages: list[str] = []
+    compile_error: str = ""

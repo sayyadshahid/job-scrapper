@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import io
 import os
 
@@ -337,6 +338,30 @@ def compile_resume_latex(latex: str) -> Response:
             "Cache-Control": "no-store",
         },
     )
+
+
+def preview_resume_latex(latex: str) -> dict:
+    """Render LaTeX to read-only PNG page images for the live preview."""
+    latex = sanitize_text(latex or "")
+    if not latex.strip():
+        raise HTTPException(status_code=400, detail="LaTeX source is empty.")
+
+    pdf_bytes, error = latex_service.compile_latex_to_pdf(latex)
+    if not pdf_bytes:
+        raise HTTPException(
+            status_code=422,
+            detail={"message": "LaTeX failed to compile.", "log": (error or "")[:6000]},
+        )
+
+    try:
+        pages = latex_service.render_pdf_pages(pdf_bytes)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Could not render the preview: {e}")
+
+    return {
+        "pages": [base64.b64encode(page).decode("ascii") for page in pages],
+        "compile_error": "",
+    }
 
 
 def _score_value(value) -> int | None:

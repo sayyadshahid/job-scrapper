@@ -151,6 +151,26 @@ export const compileLatex = async (
   }
 };
 
+export type LatexPreview = {
+  pages: string[];
+};
+
+export const previewLatex = async (latex: string): Promise<LatexPreview> => {
+  try {
+    const res = await api.post('/api/profile/preview', { latex });
+    return res.data;
+  } catch (error: any) {
+    const data = error?.response?.data;
+    const detail = data?.detail;
+    const message =
+      (typeof detail === 'string' && detail) ||
+      (detail && (detail.log || detail.message)) ||
+      error?.message ||
+      'LaTeX failed to compile.';
+    throw new Error(message);
+  }
+};
+
 export const scrapeJobs = async (payload: any) => {
   const res = await api.post('/api/jobs/scrape', payload);
   return res.data;

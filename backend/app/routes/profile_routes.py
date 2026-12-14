@@ -8,6 +8,7 @@ from app.core.database import get_db
 from app.schemas.profile import (
     CompileLatexRequest,
     JdTextResponse,
+    LatexPreviewResponse,
     ProfileSchema,
     ResumeParseFileResponse,
     ResumeParseRequest,
@@ -75,6 +76,11 @@ async def extract_document_text(file: UploadFile = File(...)):
 @router.post("/api/profile/compile")
 def compile_latex(request: CompileLatexRequest):
     return profile_controller.compile_resume_latex(request.latex)
+
+
+@router.post("/api/profile/preview", response_model=LatexPreviewResponse)
+def preview_latex(request: CompileLatexRequest):
+    return profile_controller.preview_resume_latex(request.latex)
 
 
 @router.post("/api/profile/tailor", response_model=TailorResumeResponse)

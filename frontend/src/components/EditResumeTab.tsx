@@ -15,6 +15,7 @@ import {
   compileLatex,
   extractTextFile,
   fetchProfile,
+  previewLatex,
   saveProfile as saveProfileApi,
   tailorResumeToJd,
 } from "../services/api";
@@ -64,7 +65,7 @@ export default function EditResumeTab({ onSaved }: { onSaved?: () => void }) {
 
   const [previewState, setPreviewState] = useState<PreviewState>("idle");
   const [previewError, setPreviewError] = useState("");
-  const [pdfUrl, setPdfUrl] = useState<string | null>(null);
+  const [previewPages, setPreviewPages] = useState<string[]>([]);
   const [downloading, setDownloading] = useState(false);
 
   const [jdText, setJdText] = useState("");
@@ -78,7 +79,6 @@ export default function EditResumeTab({ onSaved }: { onSaved?: () => void }) {
   const [jdDragging, setJdDragging] = useState(false);
 
   const jdInputRef = useRef<HTMLInputElement>(null);
-  const pdfUrlRef = useRef<string | null>(null);
   const compileSeq = useRef(0);
 
   useEffect(() => {
@@ -94,25 +94,15 @@ export default function EditResumeTab({ onSaved }: { onSaved?: () => void }) {
       .finally(() => setLoading(false));
   }, []);
 
-  // Free the last object URL when the component unmounts.
-  useEffect(() => {
-    return () => {
-      if (pdfUrlRef.current) URL.revokeObjectURL(pdfUrlRef.current);
-    };
-  }, []);
-
   const compilePreview = useCallback(async (source: string) => {
     if (!source.trim()) return;
     const seq = ++compileSeq.current;
     setPreviewState("compiling");
     setPreviewError("");
     try {
-      const { blob } = await compileLatex(source);
+      const result = await previewLatex(source);
       if (seq !== compileSeq.current) return;
-      const url = URL.createObjectURL(blob);
-      if (pdfUrlRef.current) URL.revokeObjectURL(pdfUrlRef.current);
-      pdfUrlRef.current = url;
-      setPdfUrl(url);
+      setPreviewPages(result.pages || []);
       setPreviewState("ready");
     } catch (e: any) {
       if (seq !== compileSeq.current) return;
@@ -254,6 +244,89 @@ export default function EditResumeTab({ onSaved }: { onSaved?: () => void }) {
         </div>
       </div>
 
+      
+
+      <div className="edit-resume-grid">
+        <section className="edit-resume-pane">
+          <div className="edit-resume-pane-header">
+            <h3 className="profile-card-title">
+              <FileText size={16} className="profile-title-icon" />
+              LaTeX code
+            </h3>
+            <span className="matched-pill">{latex.length.toLocaleString()} chars</span>
+          </div>
+          <textarea
+            className="latex-editor edit-resume-editor"
+            value={latex}
+            onChange={(e) => setLatex(e.target.value)}
+            placeholder="Paste your LaTeX resume code here..."
+            spellCheck={false}
+          />
+        </section>
+
+        <section className="edit-resume-pane">
+          <div className="edit-resume-pane-header">
+            <h3 className="profile-card-title">
+              <FileText size={16} className="profile-title-icon" />
+              Preview
+            </h3>
+            <div className="preview-tools">
+              <span className={`preview-status ${previewState}`}>
+                {previewState === "compiling" && <span className="spinner on-dark" />}
+                {previewState === "ready" && <CheckCircle2 size={12} />}
+                {previewState === "error" && <AlertTriangle size={12} />}
+                {previewState === "compiling"
+                  ? "Compiling"
+                  : previewState === "ready"
+                    ? "Up to date"
+                    : previewState === "error"
+                      ? "Compile error"
+                      : "No preview"}
+              </span>
+              <button
+                type="button"
+                className="btn-secondary btn-sm"
+                onClick={() => void compilePreview(latex)}
+                disabled={previewState === "compiling" || !latex.trim()}
+              >
+                Refresh
+              </button>
+            </div>
+          </div>
+
+          <div className="resume-preview">
+            {previewState === "error" ? (
+              <div className="resume-preview-message error" role="alert">
+                <AlertTriangle size={22} />
+                <p>LaTeX failed to compile.</p>
+                <pre>{previewError}</pre>
+              </div>
+            ) : previewPages.length > 0 ? (
+              <div className="resume-preview-pages">
+                {previewPages.map((page, index) => (
+                  <img
+                    key={index}
+                    src={`data:image/png;base64,${page}`}
+                    alt={`Resume page ${index + 1}`}
+                    className="resume-preview-page"
+                    draggable={false}
+                  />
+                ))}
+              </div>
+            ) : (
+              <div className="resume-preview-message">
+                <FileText size={26} />
+                <p>{previewState === "compiling" ? "Building preview..." : "Your resume preview will appear here."}</p>
+              </div>
+            )}
+            {previewState === "compiling" && previewPages.length > 0 && (
+              <div className="resume-preview-overlay">
+                <span className="spinner on-dark" />
+              </div>
+            )}
+          </div>
+        </section>
+      </div>
       <section className="edit-resume-card tailor-card">
         <div className="edit-resume-card-header">
           <div>
@@ -385,78 +458,6 @@ export default function EditResumeTab({ onSaved }: { onSaved?: () => void }) {
           </div>
         )}
       </section>
-
-      <div className="edit-resume-grid">
-        <section className="edit-resume-pane">
-          <div className="edit-resume-pane-header">
-            <h3 className="profile-card-title">
-              <FileText size={16} className="profile-title-icon" />
-              LaTeX code
-            </h3>
-            <span className="matched-pill">{latex.length.toLocaleString()} chars</span>
-          </div>
-          <textarea
-            className="latex-editor edit-resume-editor"
-            value={latex}
-            onChange={(e) => setLatex(e.target.value)}
-            placeholder="Paste your LaTeX resume code here..."
-            spellCheck={false}
-          />
-        </section>
-
-        <section className="edit-resume-pane">
-          <div className="edit-resume-pane-header">
-            <h3 className="profile-card-title">
-              <FileText size={16} className="profile-title-icon" />
-              Preview
-            </h3>
-            <div className="preview-tools">
-              <span className={`preview-status ${previewState}`}>
-                {previewState === "compiling" && <span className="spinner on-dark" />}
-                {previewState === "ready" && <CheckCircle2 size={12} />}
-                {previewState === "error" && <AlertTriangle size={12} />}
-                {previewState === "compiling"
-                  ? "Compiling"
-                  : previewState === "ready"
-                    ? "Up to date"
-                    : previewState === "error"
-                      ? "Compile error"
-                      : "No preview"}
-              </span>
-              <button
-                type="button"
-                className="btn-secondary btn-sm"
-                onClick={() => void compilePreview(latex)}
-                disabled={previewState === "compiling" || !latex.trim()}
-              >
-                Refresh
-              </button>
-            </div>
-          </div>
-
-          <div className="resume-preview">
-            {previewState === "error" ? (
-              <div className="resume-preview-message error" role="alert">
-                <AlertTriangle size={22} />
-                <p>LaTeX failed to compile.</p>
-                <pre>{previewError}</pre>
-              </div>
-            ) : pdfUrl ? (
-              <iframe title="Resume preview" src={pdfUrl} className="resume-preview-frame" />
-            ) : (
-              <div className="resume-preview-message">
-                <FileText size={26} />
-                <p>{previewState === "compiling" ? "Building preview..." : "Your PDF preview will appear here."}</p>
-              </div>
-            )}
-            {previewState === "compiling" && pdfUrl && (
-              <div className="resume-preview-overlay">
-                <span className="spinner on-dark" />
-              </div>
-            )}
-          </div>
-        </section>
-      </div>
     </div>
   );
 }

@@ -67,6 +67,7 @@ export default function EditResumeTab({ onSaved }: { onSaved?: () => void }) {
   const [previewError, setPreviewError] = useState("");
   const [previewPages, setPreviewPages] = useState<string[]>([]);
   const [downloading, setDownloading] = useState(false);
+  const [mode, setMode] = useState<"edit" | "tailor">("edit");
 
   const [jdText, setJdText] = useState("");
   const [jdTitle, setJdTitle] = useState("");
@@ -223,6 +224,27 @@ export default function EditResumeTab({ onSaved }: { onSaved?: () => void }) {
               {notice.text}
             </span>
           )}
+          <div className="mode-toggle" role="group" aria-label="Resume mode">
+            <button
+              type="button"
+              className={`mode-toggle-btn ${mode === "edit" ? "active" : ""}`}
+              aria-pressed={mode === "edit"}
+              onClick={() => setMode("edit")}
+            >
+              <FileText size={13} />
+              Edit Resume
+            </button>
+            <button
+              type="button"
+              className={`mode-toggle-btn ${mode === "tailor" ? "active" : ""}`}
+              aria-pressed={mode === "tailor"}
+              onClick={() => setMode("tailor")}
+              title="Tailor to a job description"
+            >
+              <WandSparkles size={13} />
+              Tailor to JD
+            </button>
+          </div>
           <button
             type="button"
             className="btn-secondary"
@@ -244,9 +266,8 @@ export default function EditResumeTab({ onSaved }: { onSaved?: () => void }) {
         </div>
       </div>
 
-      
-
       <div className="edit-resume-grid">
+        {mode === "edit" && (
         <section className="edit-resume-pane">
           <div className="edit-resume-pane-header">
             <h3 className="profile-card-title">
@@ -263,6 +284,142 @@ export default function EditResumeTab({ onSaved }: { onSaved?: () => void }) {
             spellCheck={false}
           />
         </section>
+        )}
+
+        {mode === "tailor" && (
+        <section className="edit-resume-pane tailor-pane">
+          <div className="edit-resume-pane-header">
+            <h3 className="profile-card-title">
+              <WandSparkles size={16} className="profile-title-icon" />
+              Tailor to a job description
+            </h3>
+            {ats && (
+              <span
+                className={`matched-pill ${ats.score !== null && ats.score >= 70 ? "strong" : ""}`}
+              >
+                {ats.score !== null ? `ATS ${ats.score}%` : "ATS scored"}
+              </span>
+            )}
+          </div>
+          <p className="profile-card-subtitle">
+            Upload or paste a JD. Your current resume is rewritten to match it —
+            review the preview, then Save.
+          </p>
+
+          <div
+            className={`jd-dropzone ${jdDragging ? "dragging" : ""}`}
+            role="button"
+            tabIndex={0}
+            aria-busy={extracting}
+            onClick={() => jdInputRef.current?.click()}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                jdInputRef.current?.click();
+              }
+            }}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setJdDragging(true);
+            }}
+            onDragLeave={() => setJdDragging(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setJdDragging(false);
+              const file = e.dataTransfer.files?.[0];
+              if (file) void handleJdFile(file);
+            }}
+          >
+            {extracting ? <span className="spinner on-dark" /> : <Upload size={15} />}
+            <span>
+              {extracting
+                ? "Reading job description..."
+                : jdFile
+                  ? jdFile
+                  : "Drop a job description file here, or click to upload (PDF, DOCX, TXT)"}
+            </span>
+            <input
+              type="file"
+              ref={jdInputRef}
+              accept=".pdf,.docx,.txt,.rtf"
+              style={{ display: "none" }}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) void handleJdFile(file);
+                e.target.value = "";
+              }}
+            />
+          </div>
+
+          <textarea
+            className="jd-textarea"
+            value={jdText}
+            onChange={(e) => setJdText(e.target.value)}
+            placeholder="…or paste the job description here."
+            spellCheck={false}
+          />
+
+          <div className="jd-footer">
+            <div className="jd-meta-inputs">
+              <input
+                className="input"
+                value={jdTitle}
+                onChange={(e) => setJdTitle(e.target.value)}
+                placeholder="Job title (optional)"
+                aria-label="Job title"
+              />
+              <input
+                className="input"
+                value={jdCompany}
+                onChange={(e) => setJdCompany(e.target.value)}
+                placeholder="Company (optional)"
+                aria-label="Company"
+              />
+              <span className="sync-note">{jdText.length.toLocaleString()} chars</span>
+            </div>
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={handleTailor}
+              disabled={tailoring || extracting || !jdText.trim() || !latex.trim()}
+            >
+              {tailoring ? <span className="spinner on-dark" /> : <Sparkles size={14} />}
+              {tailoring ? "Tailoring..." : "Tailor resume"}
+            </button>
+          </div>
+
+          {tailoring && (
+            <p className="field-note">
+              Rewriting your resume for this job (this can take 20–40 seconds)…
+            </p>
+          )}
+          {tailorError && (
+            <div className="inline-error" role="alert">
+              <AlertTriangle size={15} />
+              <div className="inline-error-body">
+                <strong>Could not tailor the resume</strong>
+                <span>{tailorError}</span>
+              </div>
+            </div>
+          )}
+          {ats && !tailoring && (
+            <div className="ats-result">
+              <div className="ats-score-line">
+                <span className="ats-label">ATS match</span>
+                <span className="ats-score">{ats.score !== null ? `${ats.score}%` : "—"}</span>
+              </div>
+              {ats.missing && (
+                <p className="ats-missing">
+                  <strong>Still missing:</strong> {ats.missing}
+                </p>
+              )}
+              <p className="ats-hint">
+                Switch to “Edit Resume” to review the updated LaTeX, then Save.
+              </p>
+            </div>
+          )}
+        </section>
+        )}
 
         <section className="edit-resume-pane">
           <div className="edit-resume-pane-header">
@@ -327,137 +484,6 @@ export default function EditResumeTab({ onSaved }: { onSaved?: () => void }) {
           </div>
         </section>
       </div>
-      <section className="edit-resume-card tailor-card">
-        <div className="edit-resume-card-header">
-          <div>
-            <h3 className="profile-card-title">
-              <WandSparkles size={16} className="profile-title-icon" />
-              Tailor to a job description
-            </h3>
-            <p className="profile-card-subtitle">
-              Upload or paste a JD. Your current resume is rewritten to match it —
-              review the preview, then Save.
-            </p>
-          </div>
-          {ats && (
-            <span
-              className={`matched-pill ${ats.score !== null && ats.score >= 70 ? "strong" : ""}`}
-            >
-              {ats.score !== null ? `ATS ${ats.score}%` : "ATS scored"}
-            </span>
-          )}
-        </div>
-
-        <div
-          className={`jd-dropzone ${jdDragging ? "dragging" : ""}`}
-          role="button"
-          tabIndex={0}
-          aria-busy={extracting}
-          onClick={() => jdInputRef.current?.click()}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              jdInputRef.current?.click();
-            }
-          }}
-          onDragOver={(e) => {
-            e.preventDefault();
-            setJdDragging(true);
-          }}
-          onDragLeave={() => setJdDragging(false)}
-          onDrop={(e) => {
-            e.preventDefault();
-            setJdDragging(false);
-            const file = e.dataTransfer.files?.[0];
-            if (file) void handleJdFile(file);
-          }}
-        >
-          {extracting ? <span className="spinner on-dark" /> : <Upload size={15} />}
-          <span>
-            {extracting
-              ? "Reading job description..."
-              : jdFile
-                ? jdFile
-                : "Drop a job description file here, or click to upload (PDF, DOCX, TXT)"}
-          </span>
-          <input
-            type="file"
-            ref={jdInputRef}
-            accept=".pdf,.docx,.txt,.rtf"
-            style={{ display: "none" }}
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) void handleJdFile(file);
-              e.target.value = "";
-            }}
-          />
-        </div>
-
-        <textarea
-          className="jd-textarea"
-          value={jdText}
-          onChange={(e) => setJdText(e.target.value)}
-          placeholder="…or paste the job description here."
-          spellCheck={false}
-        />
-
-        <div className="jd-footer">
-          <div className="jd-meta-inputs">
-            <input
-              className="input"
-              value={jdTitle}
-              onChange={(e) => setJdTitle(e.target.value)}
-              placeholder="Job title (optional)"
-              aria-label="Job title"
-            />
-            <input
-              className="input"
-              value={jdCompany}
-              onChange={(e) => setJdCompany(e.target.value)}
-              placeholder="Company (optional)"
-              aria-label="Company"
-            />
-            <span className="sync-note">{jdText.length.toLocaleString()} chars</span>
-          </div>
-          <button
-            type="button"
-            className="btn-primary"
-            onClick={handleTailor}
-            disabled={tailoring || extracting || !jdText.trim() || !latex.trim()}
-          >
-            {tailoring ? <span className="spinner on-dark" /> : <Sparkles size={14} />}
-            {tailoring ? "Tailoring..." : "Tailor resume"}
-          </button>
-        </div>
-
-        {tailoring && (
-          <p className="field-note">
-            Rewriting your resume for this job (this can take 20–40 seconds)…
-          </p>
-        )}
-        {tailorError && (
-          <div className="inline-error" role="alert">
-            <AlertTriangle size={15} />
-            <div className="inline-error-body">
-              <strong>Could not tailor the resume</strong>
-              <span>{tailorError}</span>
-            </div>
-          </div>
-        )}
-        {ats && !tailoring && (
-          <div className="ats-result">
-            <div className="ats-score-line">
-              <span className="ats-label">ATS match</span>
-              <span className="ats-score">{ats.score !== null ? `${ats.score}%` : "—"}</span>
-            </div>
-            {ats.missing && (
-              <p className="ats-missing">
-                <strong>Still missing:</strong> {ats.missing}
-              </p>
-            )}
-          </div>
-        )}
-      </section>
     </div>
   );
 }

@@ -83,15 +83,32 @@ class PureScraper:
                 seen.add(key)
                 deduped.append(job)
 
-        # Best-effort: fetch full descriptions for jobs that don't have one.
-        missing = [j for j in deduped if not (j.get("description") or "").strip() and j.get("url")]
+        # Best-effort: fetch full descriptions for jobs that don't have one (or only have a short snippet).
+        def _needs_full_desc(job: dict) -> bool:
+            url = (job.get("url") or "").strip()
+            if not url:
+                return False
+            desc = (job.get("description") or "").strip()
+            if not desc:
+                return True
+            # Naukri/expanded listing cards often give only snippets; fetch the real job page for full JD.
+            if self._is_naukri_job_page(url) and len(desc) < 500:
+                return True
+            # Generic: very short descriptions are usually snippets.
+            if len(desc) < 120:
+                return True
+            return False
+
+        missing = [j for j in deduped if _needs_full_desc(j)]
         if missing:
             sem = asyncio.Semaphore(6)
 
             async def fill_desc(job: dict):
                 async with sem:
                     try:
-                        job["description"] = await self._fetch_job_description(job.get("url", ""))
+                        full = await self._fetch_job_description(job.get("url", ""))
+                        if full and len(full) > len((job.get("description") or "").strip()):
+                            job["description"] = full
                     except Exception:
                         job["description"] = job.get("description") or ""
 
@@ -201,19 +218,67 @@ class PureScraper:
     async def _fetch_job_description(self, url: str) -> str:
         if not url or not str(url).startswith("http"):
             return ""
+
+        html = None
         try:
             html = await self._fetch_html(url)
         except Exception:
+            html = None
+
+        # For JS-heavy pages (like Naukri job detail), fall back to Playwright when content is thin.
+        if self._is_naukri_job_page(url):
+            needs_pw = not html
+            if html:
+                low = html.lower()
+                needs_pw = "job-description" not in low and "jobdescription" not in low and len(BeautifulSoup(html, "html.parser").get_text(" ", strip=True)) < 800
+            if needs_pw:
+                try:
+                    pw_html = await self._fetch_html_playwright(url)
+                    if pw_html:
+                        html = pw_html
+                except Exception:
+                    pass
+
+        if not html:
             return ""
         try:
             soup = BeautifulSoup(html, "html.parser")
             for tag in soup(["script", "style", "noscript", "nav", "header", "footer", "svg", "aside"]):
                 tag.decompose()
-            main = soup.find("main") or soup.find("article") or soup.find("body") or soup
-            text = main.get_text("\n", strip=True)
-            # collapse excessive blank lines
-            text = re.sub(r"\n{3,}", "\n\n", text)
-            return text[:12000]
+
+            # Prefer known job-description containers before falling back to whole page.
+            selectors = [
+                "[class*='job-description']",
+                "[class*='jobDescription']",
+                "[id*='job-description']",
+                ".styles_JDC__dang-inner-html",
+                ".dang-inner-html",
+                ".job-desc",
+                "section.job-desc",
+                "article",
+                "main",
+            ]
+            best_text = ""
+            for sel in selectors:
+                el = soup.select_one(sel)
+                if not el:
+                    continue
+                text = el.get_text("\n", strip=True)
+                text = re.sub(r"\n{3,}", "\n\n", text).strip()
+                if len(text) > len(best_text):
+                    best_text = text
+                # Good enough JD
+                if len(best_text) >= 400:
+                    break
+
+            if len(best_text) < 200:
+                main = soup.find("main") or soup.find("article") or soup.find("body") or soup
+                text = main.get_text("\n", strip=True)
+                text = re.sub(r"\n{3,}", "\n\n", text).strip()
+                if len(text) > len(best_text):
+                    best_text = text
+
+            return best_text[:12000]
         except Exception:
             return ""
 
@@ -238,6 +303,21 @@ class PureScraper:
             return []
 
         search_errors: list[str] = []
+        seen_listing_urls: set[str] = set()
+        listing_lock = asyncio.Lock()
+
+        seed_jobs: list[dict] = []
+        # For Naukri, also try the direct search URL first (more reliable than DDG discovery).
+        if source == "naukri":
+            direct_url = self._build_url("naukri")
+            if direct_url:
+                try:
+                    direct_url_key = direct_url.strip().lower().rstrip("/")
+                    seen_listing_urls.add(direct_url_key)
+                    seed_jobs = await self._expand_naukri_listing_page(direct_url)
+                    logger.info(f"[naukri] direct listing URL -> {len(seed_jobs)} jobs")
+                except Exception as e:
+                    logger.warning(f"[naukri] direct listing scrape failed: {e}")
 
         async def _search_agent(query: str) -> list[dict]:
             async with self._search_semaphore:
@@ -246,9 +326,34 @@ class PureScraper:
                     results = await loop.run_in_executor(None, self._ddg_search, query)
                     parsed = []
                     for r in results:
+                        url = (r.get("href", "") or r.get("link", "") or "").strip()
+                        # If DDG points to a Naukri listing/search page, expand it into real job pages.
+                        if source == "naukri" and self._is_naukri_listing_page(url):
+                            url_key = url.strip().lower().rstrip("/")
+                            async with listing_lock:
+                                if url_key in seen_listing_urls or len(seen_listing_urls) >= 6:
+                                    continue
+                                seen_listing_urls.add(url_key)
+                            expanded = await self._expand_naukri_listing_page(url)
+                            parsed.extend(expanded)
+                            continue
+
                         job = self._parse_search_result(r, source=source)
                         if not job:
                             continue
+
+                        # Defensive: if a parsed naukri result is still a listing page, expand it.
+                        job_url = (job.get("url") or "").strip()
+                        if source == "naukri" and self._is_naukri_listing_page(job_url):
+                            url_key = job_url.strip().lower().rstrip("/")
+                            async with listing_lock:
+                                if url_key in seen_listing_urls or len(seen_listing_urls) >= 6:
+                                    continue
+                                seen_listing_urls.add(url_key)
+                            expanded = await self._expand_naukri_listing_page(job_url)
+                            parsed.extend(expanded)
+                            continue
+
                         if not self._keyword_match(job):
                             continue
                         normalized = self._normalize_job(job, source)
@@ -269,7 +374,7 @@ class PureScraper:
 
         seen = set()
         jobs = []
-        for batch in batches:
+        for batch in [seed_jobs, *batches]:
             for job in batch:
                 key = (job.get("url", ""), job.get("title", ""), job.get("company", ""))
                 if key not in seen:
@@ -340,11 +445,14 @@ class PureScraper:
         if source == "naukri":
             if "naukri.com" not in url.lower():
                 return None
+            # Never treat a bulk/search/category page as a single job result.
+            if self._is_naukri_listing_page(url):
+                return None
 
         combined = (title + " " + snippet).lower()
         if self.keywords and not any(kw in combined for kw in self.keywords):
-            # For site-constrained naukri search, allow job-listing pages even if snippet is sparse.
-            if not (source == "naukri" and ("/job-listings-" in url.lower() or "/jobs" in url.lower())):
+            # For site-constrained naukri search, allow actual job-listing pages even if snippet is sparse.
+            if not (source == "naukri" and self._is_naukri_job_page(url)):
                 return None
 
         title_clean = title
@@ -644,6 +752,115 @@ class PureScraper:
         el = parent.select_one(selector)
         return el.get_text(strip=True) if el else ""
 
+    def _is_naukri_job_page(self, url: str) -> bool:
+        u = (url or "").lower()
+        return "naukri.com/job-listings-" in u or "naukri.com/job-listings/" in u
+
+    def _is_naukri_listing_page(self, url: str) -> bool:
+        u = (url or "").lower().split("?")[0].rstrip("/")
+        if not u or "naukri.com" not in u:
+            return False
+        if self._is_naukri_job_page(u):
+            return False
+        # Common bulk/search pages: /jobs-in-..., /<keyword>-jobs..., /jobs, /jobs?k=...
+        if "/jobs" in u:
+            return True
+        # Category pages like /langchain-fresher-jobs-in-pune
+        if re.search(r"-jobs(-|$)", u):
+            return True
+        # Naukri search URL forms
+        if "naukri.com/jobs" in (url or "").lower():
+            return True
+        return False
+
+    async def _expand_naukri_listing_page(self, url: str, limit: int = 25) -> list[dict]:
+        """Fetch a Naukri listing/search page and extract individual job postings."""
+        html = None
+        try:
+            html = await self._fetch_html(url)
+        except Exception as e:
+            logger.info(f"[naukri] listing fetch failed via httpx ({url[:80]}): {e}")
+        # Naukri pages are often JS-rendered; try Playwright if httpx gave nothing useful.
+        if not html or "jobTuple" not in html and "job-listings" not in html:
+            try:
+                pw_html = await self._fetch_html_playwright(url)
+                if pw_html and ("jobTuple" in pw_html or "job-listings" in pw_html or len(pw_html) > len(html or "")):
+                    html = pw_html
+            except Exception as e:
+                logger.info(f"[naukri] playwright listing fetch failed ({url[:80]}): {e}")
+        if not html:
+            return []
+
+        raw_jobs = self._parse_html("naukri", html)
+
+        # Fallback: extract job-listings links directly from anchors if card parsing missed.
+        if not raw_jobs:
+            soup = BeautifulSoup(html, "html.parser")
+            seen = set()
+            for a in soup.select("a[href*='job-listings']"):
+                href = (a.get("href") or "").strip()
+                if not href:
+                    continue
+                if href.startswith("/"):
+                    href = f"https://www.naukri.com{href}"
+                if not self._is_naukri_job_page(href):
+                    continue
+                # normalize away tracking params for dedupe but keep original link
+                key = href.split("?")[0]
+                if key in seen:
+                    continue
+                seen.add(key)
+                title = a.get_text(" ", strip=True) or a.get("title", "")
+                if not title or len(title) < 3:
+                    continue
+                # skip nav/footer links
+                if title.lower() in {"jobs", "job listings", "view all"}:
+                    continue
+                raw_jobs.append({
+                    "title": title,
+                    "company": "",
+                    "location": "",
+                    "salary": None,
+                    "description": "",
+                    "url": href,
+                    "tags": [],
+                    "posted_date": "",
+                })
+                if len(raw_jobs) >= limit:
+                    break
+
+        jobs = []
+        seen_urls = set()
+        for j in raw_jobs:
+            u = (j.get("url") or "").strip()
+            if not u:
+                continue
+            u_key = u.split("?")[0]
+            if u_key in seen_urls:
+                continue
+            seen_urls.add(u_key)
+            if not self._is_naukri_job_page(u) and "naukri.com" in u.lower():
+                # Keep only actual single-job pages from expanded listings.
+                continue
+            title = str(j.get("title") or "").strip()
+            if not title:
+                continue
+            # The listing page was already discovered from a keyword-targeted query.
+            # Keep actual job pages from it even if our keyword matcher misses synonyms.
+            if not self._keyword_match(j):
+                if not self._is_naukri_job_page(u):
+                    continue
+                logger.debug(f"[naukri] keeping non-keyword-matching job from targeted listing: {title[:60]}")
+            normalized = self._normalize_job(j, "naukri")
+            self._attach_contacts(normalized, j)
+            if not self._location_match(normalized):
+                continue
+            jobs.append(normalized)
+            if len(jobs) >= limit:
+                break
+        logger.info(f"[naukri] expanded listing {url[:80]} -> {len(jobs)} jobs")
+        return jobs
+
     def _extract_contacts(self, *texts: str) -> dict:
         combined = "\n".join(str(t) for t in texts if t)
         if not combined:
@@ -713,7 +930,7 @@ class PureScraper:
         method_map = {"remoteok": "api", "remotive": "api", "arbeitnow": "api",
                        "jobicy": "api", "weworkremotely": "rss", "himalayas": "api",
                        "eurojobs": "html", "stepstone": "html", "jobstreet": "html",
-                       "wellfound": "html", "themuse": "api", "duckduckgo": "search"}
+                       "wellfound": "html", "themuse": "api", "duckduckgo": "search", "naukri": "search"}
 
         if platform == "remoteok":
             return {

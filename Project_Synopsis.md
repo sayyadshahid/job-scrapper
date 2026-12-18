@@ -7,7 +7,6 @@
 
 ### Submitted By:
 1. **SHAHID SAYYAD** (Class: SYBSC(CA))
-2. **MUSAIB SABADIYA** (Class: SYBSC(CA))
 
 ### Course / Class:
 **S.Y.B.Sc. (Computer Applications) - Sem IV**

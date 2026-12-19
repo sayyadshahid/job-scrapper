@@ -7,7 +7,6 @@ from app.models import Base  # ensures models are registered
 from app.routes.job_routes import router as job_router
 from app.routes.profile_routes import router as profile_router
 from app.routes.pure_scraper_routes import router as pure_scraper_router
-from app.routes.terminal_routes import router as terminal_router
 
 # Create DB tables
 Base.metadata.create_all(bind=engine)
@@ -61,4 +60,3 @@ app.add_middleware(
 app.include_router(job_router)
 app.include_router(profile_router)
 app.include_router(pure_scraper_router)
-app.include_router(terminal_router)

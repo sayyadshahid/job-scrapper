@@ -3,8 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
-import { Briefcase, FilePenLine, History, Search, TerminalSquare, User, Zap } from "lucide-react";
-import TerminalPanel from "./TerminalPanel";
+import { Briefcase, FilePenLine, History, Search, User, Zap } from "lucide-react";
 import { fetchProfile, fetchSavedJobs } from "../services/api";
 
 type AppContextValue = {
@@ -36,7 +35,6 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [profileName, setProfileName] = useState("");
   const [savedCount, setSavedCount] = useState(0);
-  const [terminalOpen, setTerminalOpen] = useState(false);
 
   const refreshSavedCount = useCallback(() => {
     fetchSavedJobs()
@@ -115,38 +113,19 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                 Pure Scraper
               </Link>
 
-              <button
-                type="button"
-                className="pure-pill"
-                onClick={() => setTerminalOpen(true)}
-                aria-pressed={terminalOpen}
-                title="Open backend container terminal"
-              >
-                <TerminalSquare size={13} />
-                Terminal
-              </button>
-
               <span className="nav-divider" aria-hidden="true" />
 
-              <button
-                type="button"
-                className="nav-user"
-                onClick={() => setTerminalOpen(true)}
-                title="Open backend container terminal"
-                style={{ background: "transparent", border: "none", cursor: "pointer" }}
-              >
+              <div className="nav-user" title={profileName || "Your profile"}>
                 <span className="avatar" aria-hidden="true">
                   {initials}
                 </span>
                 <span className="nav-username">{profileName || "Your profile"}</span>
-              </button>
+              </div>
             </div>
           </div>
         </header>
 
         {children}
-
-        <TerminalPanel open={terminalOpen} onClose={() => setTerminalOpen(false)} />
       </div>
     </AppContext.Provider>
   );

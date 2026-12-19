@@ -33,15 +33,25 @@ Ensure you have the following installed on your system:
 
 ## 🔑 Environment Configuration
 
-Create a `.env` file in the root directory (same folder as `docker-compose.yml`) containing the required environment variables:
+Create a `.env` file in the root directory (same folder as `docker-compose.yml`). You can start from the example:
 
-```ini
-# DeepSeek API Key (Required for the scraping LLM)
-DEEPSEEK_API_KEY=your_deepseek_api_key_here
+```bash
+cp .env.example .env
 ```
 
-The database connection string is pre-configured in `docker-compose.yml` to automatically connect to the `db` service container:
-`DATABASE_URL=postgresql://postgres:password@db:5432/jobsdb`
+Then set your values:
+
+```ini
+# Required for AI-powered features (resume tailoring, email drafting, etc.)
+DEEPSEEK_API_KEY=your_deepseek_api_key_here
+
+# Optional (defaults shown)
+POSTGRES_USER=postgres
+POSTGRES_PASSWORD=postgres
+POSTGRES_DB=jobsdb
+```
+
+The database connection string is configured in `docker-compose.yml` to connect to the `db` service container using the values from your `.env` (or the defaults shown above).
 
 ---
 

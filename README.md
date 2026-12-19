@@ -28,13 +28,16 @@ Whether you're actively applying or just exploring the market, this app keeps yo
    cd job-scrapper
    ```
 
-2. **(Optional) Add your API key for AI features**
+2. **(Optional) Configure environment variables**
 
-   Some features like resume tailoring and email drafting use an LLM. Set your DeepSeek API key before starting:
+   Some features (like resume tailoring and email drafting) use an LLM and need a DeepSeek API key.
 
    ```bash
-   export DEEPSEEK_API_KEY=your_api_key_here
+   cp .env.example .env
+   # then edit .env and set your key
    ```
+
+   `.env` is ignored by git (do not commit real keys). See [`.env.example`](.env.example) for available settings.
 
 3. **Start the app**
    ```bash
@@ -56,6 +59,11 @@ docker compose down
 ### 1. Set up your profile
 Go to the **Profile** page and add your personal details, skills, bio, and resume content.  
 You can also upload/parse a resume to fill this in faster.
+
+**Want to edit your resume in your own template?**
+- If you already have a LaTeX resume, paste your `.tex` code into the **LaTeX Resume Template** section on the Profile page (or click **Upload .tex**), then save.
+- If you don’t have LaTeX code, upload your existing resume and let the app extract/generate a starting template you can edit.
+- After saving, open **Edit Resume** to edit the LaTeX, preview changes, and download the PDF.
 
 > Tip: A complete profile gives better results when tailoring resumes.
 

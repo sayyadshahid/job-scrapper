@@ -15,6 +15,7 @@ import feedparser
 from ddgs import DDGS
 
 from app.schemas import base as schemas
+from app.services.job_filters import is_valid_individual_job
 from scrapegraphai.graphs import SmartScraperGraph, SearchGraph
 from scrapegraphai.docloaders import ChromiumLoader
 from scrapegraphai.utils.cleanup_html import minify_html
@@ -595,16 +596,31 @@ def scrape_jobs(req: schemas.ScrapeRequest):
         if is_search_fallback:
             logger.info(f"[{target_site}] Platform uses strong anti-bot shields. Initiating DuckDuckGo search fallback...")
             try:
-                # Query with max_results=80 to guarantee at least 10 jobs are returned in search snippets
-                query = f"site:{target_site}.com {req.role} {req.location} jobs"
+                # Target individual job pages; never bulk/search/blog pages.
+                role_q_ddg = req.role.strip()
+                loc_q_ddg = (req.location or "").strip()
+                if target_site == "naukri":
+                    query = f"site:naukri.com/job-listings {role_q_ddg} {loc_q_ddg}".strip()
+                elif target_site == "indeed":
+                    query = f"site:indeed.com/viewjob {role_q_ddg} {loc_q_ddg}".strip()
+                elif target_site == "glassdoor":
+                    query = f"site:glassdoor.com/job-listing {role_q_ddg} {loc_q_ddg}".strip()
+                else:
+                    query = f"site:{target_site}.com {role_q_ddg} {loc_q_ddg} job".strip()
+
                 with DDGS() as ddgs:
                     search_results = list(ddgs.text(query, max_results=80))
-                
+
                 pseudo_html_parts = []
                 for r in search_results:
-                    title = html.escape(r.get("title", ""))
-                    link = html.escape(r.get("href", ""))
-                    body = html.escape(r.get("body", ""))
+                    title_raw = r.get("title", "") or ""
+                    link_raw = r.get("href", "") or r.get("link", "") or ""
+                    # Skip listing/search/aggregate/blog/ad results before the LLM sees them.
+                    if not is_valid_individual_job(title_raw, link_raw, source=target_site):
+                        continue
+                    title = html.escape(title_raw)
+                    link = html.escape(link_raw)
+                    body = html.escape(r.get("body", "") or "")
                     pseudo_html_parts.append(
                         f'<div class="job-card">'
                         f'  <a href="{link}">{title}</a>'
@@ -613,9 +629,9 @@ def scrape_jobs(req: schemas.ScrapeRequest):
                     )
                 if pseudo_html_parts:
                     raw_html = f"<html><body>{''.join(pseudo_html_parts)}</body></html>"
-                    logger.info(f"[{target_site}] DuckDuckGo search fallback succeeded. Generated {len(pseudo_html_parts)} job card snippets.")
+                    logger.info(f"[{target_site}] DuckDuckGo search fallback succeeded. Generated {len(pseudo_html_parts)} individual job card snippets.")
                 else:
-                    logger.warning(f"[{target_site}] DuckDuckGo returned 0 search results.")
+                    logger.warning(f"[{target_site}] DuckDuckGo returned 0 individual job results.")
             except Exception as e:
                 logger.error(f"[{target_site}] DuckDuckGo search fallback failed: {e}", exc_info=True)
 
@@ -687,6 +703,7 @@ def scrape_jobs(req: schemas.ScrapeRequest):
         if is_search_fallback:
             base_prompt = (
                 "The input is a list of search result snippets, not a real job board page.\n"
+                "The snippets were pre-filtered to individual job postings. Still reject anything that is a job search/listing/category page, blog/article, advertisement or bulk jobs page.\n"
                 "Each <div class='job-card'> is one result. Extract only these fields:\n"
                 "'title' (string), 'company' (string, best guess from snippet), \n"
                 f"'location' (string, best guess or use '{req.location}' as default),\n"
@@ -698,7 +715,9 @@ def scrape_jobs(req: schemas.ScrapeRequest):
             )
         else:
             base_prompt = (
-                "Extract a list of job postings from the page. "
+                "Extract a list of INDIVIDUAL job postings from the page. "
+                "Never return job-search/listing/category pages, blog posts, career-advice articles, salary guides, advertisements or bulk job pages (e.g. '1,000+ Backend Developer jobs in Pune' or 'Backend Developer Jobs in Pune (5,000+ Open Roles)'). "
+                "Every job's application_link must be the direct URL of that single job posting. "
                 "For each job, extract these precise fields: "
                 "'title' (string), 'company' (string), 'location' (string), "
                 "'salary' (string, if not found use null), "
@@ -759,8 +778,14 @@ def scrape_jobs(req: schemas.ScrapeRequest):
         # Post-processing and deduplication
         page_jobs = []
         for job in jobs:
+            # Keep only genuine single-job postings (drop listing/bulk/blog/ad results).
+            title = str(job.get('title') or '')
+            link = str(job.get('application_link') or job.get('url') or '')
+            if not is_valid_individual_job(title, link, source=target_site):
+                logger.debug(f"[{target_site}] dropped non-individual result: {title[:80]} | {link[:120]}")
+                continue
             job['source'] = target_site
-            
+
             # De-duplicate
             is_dup = False
             for existing in accumulated_jobs:

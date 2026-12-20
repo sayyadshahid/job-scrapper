@@ -10,6 +10,8 @@ from bs4 import BeautifulSoup
 from fake_useragent import UserAgent
 from tenacity import retry, stop_after_attempt, wait_exponential
 
+from app.services.job_filters import is_valid_individual_job
+
 logger = logging.getLogger(__name__)
 
 
@@ -78,6 +80,11 @@ class PureScraper:
         seen = set()
         deduped = []
         for job in all_jobs:
+            # Keep only individual job postings (no listing/search/bulk/blog/ads).
+            if not is_valid_individual_job(
+                str(job.get("title") or ""), str(job.get("url") or "")
+            ):
+                continue
             key = (job.get("url", ""), job.get("title", ""), job.get("company", ""))
             if key not in seen:
                 seen.add(key)
@@ -390,38 +397,28 @@ class PureScraper:
         queries = set()
 
         if source == "naukri":
-            # Use DuckDuckGo to discover Naukri job listing pages.
+            # Direct Naukri individual job pages (not search/listing pages).
+            loc = f" {self.location}" if self.location else ""
             for kw in self.keywords:
-                if self.location:
-                    queries.add(f"site:naukri.com {kw} jobs {self.location}")
-                    queries.add(f"site:naukri.com/job-listings {kw} {self.location}")
-                    queries.add(f"site:www.naukri.com {kw} {self.location}")
-                else:
-                    queries.add(f"site:naukri.com {kw} jobs")
-                    queries.add(f"site:naukri.com/job-listings {kw}")
-                    queries.add(f"site:www.naukri.com {kw} jobs India")
+                queries.add(f"site:naukri.com/job-listings {kw}{loc}")
             if not queries:
-                q = f"site:naukri.com software developer jobs"
-                if self.location:
-                    q += f" {self.location}"
-                queries.add(q)
+                queries.add(f"site:naukri.com/job-listings software developer{loc}")
             return list(queries)
 
+        # Prefer direct single-job pages (ATS / job board job URLs), not listing
+        # pages, categories, blogs or ads.
+        loc = f" {self.location}" if self.location else ""
         for kw in self.keywords:
-            kw_clean = kw.replace("developer", "").replace("engineer", "").strip()
-            queries.add(f"remote {kw} jobs")
-            queries.add(f"hiring remote {kw}")
-            queries.add(f"{kw} remote job")
-            if self.location:
-                queries.add(f"remote {kw} jobs {self.location}")
-                queries.add(f"{kw} remote {self.location}")
-                queries.add(f"remote developer {self.location}")
-            if kw_clean:
-                queries.add(f"remote {kw_clean} developer jobs")
+            queries.add(f"site:linkedin.com/jobs/view {kw}{loc}")
+            queries.add(f"site:boards.greenhouse.io {kw}{loc}")
+            queries.add(f"site:jobs.lever.co {kw}{loc}")
+            queries.add(f"site:apply.workable.com {kw}{loc}")
+            queries.add(f"site:wellfound.com/jobs {kw}{loc}")
+            queries.add(f"site:naukri.com/job-listings {kw}{loc}")
+            queries.add(f"site:indeed.com/viewjob {kw}{loc}")
         if self.location:
-            queries.add(f"remote software developer jobs {self.location}")
-        queries.add("remote developer jobs work from home")
-        queries.add("remote software engineer jobs international")
+            queries.add(f"site:boards.greenhouse.io {self.location} software developer")
+            queries.add(f"site:linkedin.com/jobs/view {self.location} software developer")
         return list(queries)
 
     def _ddg_search(self, query: str) -> list[dict]:
@@ -439,6 +436,10 @@ class PureScraper:
         snippet = result.get("body", "") or result.get("snippet", "")
 
         if not title or not url:
+            return None
+
+        # Never keep bulk/listing/search/blog/ad pages as jobs.
+        if not is_valid_individual_job(title, url, source=source):
             return None
 
         # For naukri, only keep actual naukri.com job/result links.
@@ -945,6 +946,10 @@ class PureScraper:
                 logger.debug(f"[naukri] keeping non-keyword-matching job from targeted listing: {title[:60]}")
             normalized = self._normalize_job(j, "naukri")
             self._attach_contacts(normalized, j)
+            if not is_valid_individual_job(
+                str(normalized.get("title") or ""), str(normalized.get("url") or "")
+            ):
+                continue
             if not self._location_match(normalized):
                 continue
             jobs.append(normalized)

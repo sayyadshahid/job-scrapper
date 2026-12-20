@@ -1030,13 +1030,13 @@ export default function HistoryTab({
                               <div className="history-row-actions">
                                 <button
                                   type="button"
-                                  className="btn-secondary btn-sm"
-                                  onClick={() => handleFindLinkedInProfiles(job)}
-                                  disabled={linkedinLoadingId === job.id || !job.company}
-                                  title={job.company ? `Find LinkedIn HR/manager/team contacts at ${job.company}` : "No company name available for this job"}
+                                  className="btn-primary btn-sm"
+                                  onClick={() => handleTailorResume(job.id)}
+                                  disabled={tailoringId === job.id}
+                                  title="Tailor your LaTeX resume to this job and download it"
                                 >
-                                  {linkedinLoadingId === job.id && <span className="spinner on-dark" />}
-                                  {linkedinLoadingId === job.id ? "Finding..." : "LinkedIn"}
+                                  {tailoringId === job.id && <span className="spinner" />}
+                                  {tailoringId === job.id ? "Tailoring..." : "Tailored Resume"}
                                 </button>
                                 <div className="job-menu-wrap" data-job-menu>
                                   <button

@@ -203,6 +203,21 @@ export const updateJobTracking = async (jobId: number, payload: JobTrackingUpdat
   return res.data;
 };
 
+export const deleteJob = async (jobId: number) => {
+  const res = await api.delete(`/api/jobs/${jobId}`);
+  return res.data;
+};
+
+export const renameSession = async (oldName: string, newName: string) => {
+  const res = await api.post('/api/jobs/sessions/rename', { old_name: oldName, new_name: newName });
+  return res.data;
+};
+
+export const deleteSession = async (sessionName: string) => {
+  const res = await api.post('/api/jobs/sessions/delete', { session_name: sessionName });
+  return res.data;
+};
+
 export const tailorResume = async (jobId: number) => {
   try {
     const res = await api.post(`/api/jobs/${jobId}/tailor-resume`, null, {
@@ -243,5 +258,37 @@ export const draftEmail = async (jobId: number) => {
       throw new Error(error.response.data.detail);
     }
     throw new Error("Failed to draft email");
+  }
+};
+
+export type LinkedInProfileResult = {
+  name: string;
+  title?: string;
+  role_hint?: string;
+  company?: string;
+  location?: string;
+  profile_url: string;
+  snippet?: string;
+  search_url?: string;
+  is_search_link?: boolean;
+};
+
+export type LinkedInProfilesResponse = {
+  job_id: number;
+  company: string;
+  role?: string;
+  location?: string;
+  profiles: LinkedInProfileResult[];
+};
+
+export const searchLinkedInProfiles = async (jobId: number): Promise<LinkedInProfilesResponse> => {
+  try {
+    const res = await api.post(`/api/jobs/${jobId}/linkedin-profiles`);
+    return res.data;
+  } catch (error: any) {
+    if (error.response && error.response.data && error.response.data.detail) {
+      throw new Error(error.response.data.detail);
+    }
+    throw new Error("Failed to search LinkedIn profiles");
   }
 };

@@ -67,3 +67,12 @@ class SaveJobsRequest(BaseModel):
 
 class EmailDraftResponse(BaseModel):
     email_draft: str
+
+
+class RenameSessionRequest(BaseModel):
+    old_name: str
+    new_name: str
+
+
+class DeleteSessionRequest(BaseModel):
+    session_name: str

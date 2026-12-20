@@ -2,7 +2,6 @@
 
 import { Fragment, useEffect, useMemo, useState } from "react";
 import {
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Download,
@@ -12,8 +11,12 @@ import {
   Search,
   Clock,
   CheckCircle2,
+  MoreHorizontal,
+  Pencil,
+  Trash2,
 } from "lucide-react";
-import { draftEmail, fetchSavedJobs, tailorResume, updateJobTracking } from "../services/api";
+import { deleteJob, deleteSession, draftEmail, fetchSavedJobs, renameSession, searchLinkedInProfiles, tailorResume, updateJobTracking } from "../services/api";
+import type { LinkedInProfileResult } from "../services/api";
 import { exportJobsToFormat } from "../utils/export";
 import {
   isHybridJob,
@@ -130,6 +133,13 @@ export default function HistoryTab({
   const [tailored, setTailored] = useState<
     Record<number, { score: number | null; missing: string; warning: string }>
   >({});
+  const [linkedinLoadingId, setLinkedinLoadingId] = useState<number | null>(null);
+  const [linkedinResults, setLinkedinResults] = useState<Record<number, { company: string; profiles: LinkedInProfileResult[]; error?: string }>>({});
+  const [openMenuJobId, setOpenMenuJobId] = useState<number | null>(null);
+  const [deletingJobId, setDeletingJobId] = useState<number | null>(null);
+  const [sessionAction, setSessionAction] = useState<{ name: string; type: "rename" | "delete" } | null>(null);
+  const [linkedinModalJobId, setLinkedinModalJobId] = useState<number | null>(null);
+  const [copiedMsgKey, setCopiedMsgKey] = useState<string | null>(null);
   const [descriptionModal, setDescriptionModal] = useState<{
     title: string;
     company?: string;
@@ -156,6 +166,56 @@ export default function HistoryTab({
       .catch(console.error)
       .finally(() => setLoading(false));
   }, [onCountChange]);
+
+  const handleDeleteJob = async (jobId: number) => {
+    if (!confirm("Delete this saved job?")) return;
+    setDeletingJobId(jobId);
+    try {
+      await deleteJob(jobId);
+      setSavedJobs((prev) => prev.filter((j) => j.id !== jobId));
+      setDrafts((prev) => { const n = { ...prev }; delete n[jobId]; return n; });
+      setTailored((prev) => { const n = { ...prev }; delete n[jobId]; return n; });
+      setLinkedinResults((prev) => { const n = { ...prev }; delete n[jobId]; return n; });
+      setTrackingDrafts((prev) => { const n = { ...prev }; delete n[jobId]; return n; });
+      if (expandedJobId === jobId) setExpandedJobId(null);
+      if (openMenuJobId === jobId) setOpenMenuJobId(null);
+      onCountChange?.();
+    } catch (e: any) {
+      alert(`Error: ${e.message || "Failed to delete job"}`);
+    } finally {
+      setDeletingJobId(null);
+    }
+  };
+
+  const handleRenameSession = async (name: string) => {
+    const next = prompt("Rename session", name);
+    if (next == null) return;
+    const trimmed = next.trim();
+    if (!trimmed || trimmed === name) return;
+    try {
+      await renameSession(name, trimmed);
+      setSavedJobs((prev) => prev.map((j) => (sessionKey(j) === name ? { ...j, session_name: trimmed } : j)));
+      setSelectedSession((prev) => (prev === name ? trimmed : prev));
+    } catch (e: any) {
+      alert(`Error: ${e.message || "Failed to rename session"}`);
+    } finally {
+      setSessionAction(null);
+    }
+  };
+
+  const handleDeleteSession = async (name: string) => {
+    if (!confirm(`Delete session "${name}" and all its saved jobs?`)) return;
+    try {
+      await deleteSession(name);
+      setSavedJobs((prev) => prev.filter((j) => sessionKey(j) !== name));
+      if (selectedSession === name) setSelectedSession(null);
+      onCountChange?.();
+    } catch (e: any) {
+      alert(`Error: ${e.message || "Failed to delete session"}`);
+    } finally {
+      setSessionAction(null);
+    }
+  };
 
   const handleDraftEmail = async (jobId: number) => {
     setDraftingId(jobId);
@@ -213,6 +273,63 @@ export default function HistoryTab({
     } finally {
       setTailoringId(null);
     }
+  };
+
+  const buildConnectionDraft = (job: any, profile: LinkedInProfileResult) => {
+    const firstName = (profile.name || "").trim().split(/\s+/)[0];
+    const greeting = firstName && !/^(search|linkedin)/i.test(firstName) ? `Hi ${firstName},` : "Hi,";
+    const company = profile.company || job?.company || "your company";
+    const role = (job?.title || "a relevant role").trim();
+    const hint = (profile.role_hint || "").toLowerCase();
+    if (hint.includes("recruit") || hint.includes("hr") || hint.includes("talent")) {
+      return `${greeting} I came across your profile while exploring ${company}. I’m interested in the ${role} opening and would love to connect. If appropriate, I’d appreciate any guidance on the application process. Thank you.`;
+    }
+    if (hint.includes("cto") || hint.includes("head") || hint.includes("manager") || hint.includes("lead")) {
+      return `${greeting} I came across your profile while learning more about ${company}. I’m interested in the ${role} role and would value connecting with you. I’d appreciate the chance to follow your work and learn more about the team.`;
+    }
+    return `${greeting} I came across your profile while exploring opportunities at ${company}. I’m interested in the ${role} role and would be glad to connect.`;
+  };
+
+  const handleCopyConnectionDraft = async (key: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedMsgKey(key);
+      setTimeout(() => setCopiedMsgKey((k) => (k === key ? null : k)), 1500);
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+      setCopiedMsgKey(key);
+      setTimeout(() => setCopiedMsgKey((k) => (k === key ? null : k)), 1500);
+    }
+  };
+
+  const fetchLinkedInProfiles = async (job: any, openModal = true) => {
+    if (openModal) setLinkedinModalJobId(job.id);
+    setLinkedinLoadingId(job.id);
+    try {
+      const data = await searchLinkedInProfiles(job.id);
+      setLinkedinResults((prev) => ({
+        ...prev,
+        [job.id]: { company: data.company, profiles: data.profiles || [] },
+      }));
+    } catch (e: any) {
+      setLinkedinResults((prev) => ({
+        ...prev,
+        [job.id]: { company: job.company || "Company", profiles: [], error: e.message || "Failed to find profiles" },
+      }));
+    } finally {
+      setLinkedinLoadingId(null);
+    }
+  };
+
+  const handleFindLinkedInProfiles = async (job: any) => {
+    setLinkedinModalJobId(job.id);
+    if (linkedinResults[job.id]?.profiles?.length && !linkedinResults[job.id]?.error) return;
+    await fetchLinkedInProfiles(job, true);
   };
 
   const uniqueSources = useMemo(
@@ -341,6 +458,25 @@ export default function HistoryTab({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [descriptionModal]);
+
+  useEffect(() => {
+    if (linkedinModalJobId == null) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setLinkedinModalJobId(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [linkedinModalJobId]);
+
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target?.closest?.("[data-job-menu]")) setOpenMenuJobId(null);
+      if (!target?.closest?.("[data-session-menu]")) setSessionAction(null);
+    };
+    document.addEventListener("mousedown", onDocClick);
+    return () => document.removeEventListener("mousedown", onDocClick);
+  }, []);
 
   const selected =
     sessions.find((s) => s.name === selectedSession) || sessions[0] || null;
@@ -710,21 +846,62 @@ export default function HistoryTab({
               {sessions.map((session) => {
                 const isSelected = session.name === activeSessionName;
                 const meta = sessionMetaText(session);
+                const menuOpen = sessionAction?.name === session.name;
                 return (
-                  <button
+                  <div
                     key={session.name}
-                    type="button"
                     role="option"
                     aria-selected={isSelected}
                     className={`session-item ${isSelected ? "selected" : ""}`}
-                    onClick={() => setSelectedSession(session.name)}
                   >
-                    <span className="session-item-body">
-                      <span className="session-item-title">{session.role}</span>
-                      {meta && <span className="session-item-meta">{meta}</span>}
-                    </span>
-                    <span className="count-pill">{session.jobs.length} Jobs</span>
-                  </button>
+                    <button
+                      type="button"
+                      className="session-item-main"
+                      onClick={() => setSelectedSession(session.name)}
+                      title={session.name}
+                    >
+                      <span className="session-item-body">
+                        <span className="session-item-title">{session.role}</span>
+                        {meta && <span className="session-item-meta">{meta}</span>}
+                      </span>
+                      <span className="count-pill">{session.jobs.length} Jobs</span>
+                    </button>
+                    <div className="session-item-actions" data-session-menu>
+                      <button
+                        type="button"
+                        className="session-menu-trigger"
+                        aria-label={`Session actions for ${session.role}`}
+                        aria-haspopup="menu"
+                        aria-expanded={menuOpen}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSessionAction((prev) => (prev?.name === session.name ? null : { name: session.name, type: "rename" }));
+                        }}
+                      >
+                        <MoreHorizontal size={16} />
+                      </button>
+                      {menuOpen && (
+                        <div className="session-menu" role="menu">
+                          <button
+                            type="button"
+                            className="session-menu-item"
+                            role="menuitem"
+                            onClick={(e) => { e.stopPropagation(); handleRenameSession(session.name); }}
+                          >
+                            <Pencil size={13} /> Rename
+                          </button>
+                          <button
+                            type="button"
+                            className="session-menu-item danger"
+                            role="menuitem"
+                            onClick={(e) => { e.stopPropagation(); handleDeleteSession(session.name); }}
+                          >
+                            <Trash2 size={13} /> Delete
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
                 );
               })}
             </div>
@@ -737,9 +914,28 @@ export default function HistoryTab({
                   <h3 className="session-panel-title">{sessionHeading}</h3>
                   <p className="session-panel-sub">{sessionSubtitle}</p>
                 </div>
-                {avgMatch !== null && (
-                  <span className="match-pill">Avg {avgMatch}% Match</span>
-                )}
+                <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
+                  {(() => {
+                    const companyJob = visibleSessionJobs.find((j: any) => (j.company || "").trim());
+                    if (!companyJob) return null;
+                    const loading = linkedinLoadingId === companyJob.id;
+                    return (
+                      <button
+                        type="button"
+                        className="btn-secondary btn-sm"
+                        onClick={() => handleFindLinkedInProfiles(companyJob)}
+                        disabled={loading}
+                        title={`Find LinkedIn HR/manager/CTO contacts for ${companyJob.company}`}
+                      >
+                        {loading && <span className="spinner on-dark" />}
+                        {loading ? "Finding..." : "Find LinkedIn Contacts"}
+                      </button>
+                    );
+                  })()}
+                  {avgMatch !== null && (
+                    <span className="match-pill">Avg {avgMatch}% Match</span>
+                  )}
+                </div>
               </header>
 
               <div className="history-table-wrap">
@@ -765,7 +961,10 @@ export default function HistoryTab({
 
                       return (
                         <Fragment key={job.id}>
-                          <tr>
+                          <tr
+                            className="history-row-clickable"
+                            onClick={() => setExpandedJobId(isExpanded ? null : job.id)}
+                          >
                             <td>
                               <div className="job-role-cell">
                                 <span className="job-role-title">{job.title}</span>
@@ -827,45 +1026,69 @@ export default function HistoryTab({
                                 </div>
                               ) : null}
                             </td>
-                            <td>
+                            <td onClick={(e) => e.stopPropagation()}>
                               <div className="history-row-actions">
                                 <button
                                   type="button"
-                                  className="btn-primary btn-sm"
-                                  onClick={() => handleTailorResume(job.id)}
-                                  disabled={tailoringId === job.id}
-                                  title="Tailor your LaTeX resume to this job and download it"
+                                  className="btn-secondary btn-sm"
+                                  onClick={() => handleFindLinkedInProfiles(job)}
+                                  disabled={linkedinLoadingId === job.id || !job.company}
+                                  title={job.company ? `Find LinkedIn HR/manager/team contacts at ${job.company}` : "No company name available for this job"}
                                 >
-                                  {tailoringId === job.id && (
-                                    <span className="spinner" />
-                                  )}
-                                  {tailoringId === job.id ? "Tailoring..." : "Tailor"}
+                                  {linkedinLoadingId === job.id && <span className="spinner on-dark" />}
+                                  {linkedinLoadingId === job.id ? "Finding..." : "LinkedIn"}
                                 </button>
-                                {job.application_link && (
-                                  <a
-                                    className="btn-ghost btn-sm"
-                                    href={job.application_link}
-                                    target="_blank"
-                                    rel="noreferrer"
+                                <div className="job-menu-wrap" data-job-menu>
+                                  <button
+                                    type="button"
+                                    className="job-menu-trigger"
+                                    aria-label={`Actions for ${job.title}`}
+                                    aria-haspopup="menu"
+                                    aria-expanded={openMenuJobId === job.id}
+                                    onClick={() => setOpenMenuJobId((prev) => (prev === job.id ? null : job.id))}
                                   >
-                                    Open
-                                    <ExternalLink size={12} />
-                                  </a>
-                                )}
-                                <button
-                                  type="button"
-                                  className={`btn-ghost btn-sm details-toggle ${
-                                    isExpanded ? "open" : ""
-                                  }`}
-                                  onClick={() =>
-                                    setExpandedJobId(isExpanded ? null : job.id)
-                                  }
-                                  aria-expanded={isExpanded}
-                                  aria-label={isExpanded ? "Hide details" : "Show details"}
-                                  title="Show contact, keywords, drafts and tailoring details"
-                                >
-                                  <ChevronDown size={15} />
-                                </button>
+                                    <MoreHorizontal size={16} />
+                                  </button>
+                                  {openMenuJobId === job.id && (
+                                    <div className="job-menu" role="menu">
+                                      <button
+                                        type="button"
+                                        className="job-menu-item"
+                                        role="menuitem"
+                                        onClick={() => { setOpenMenuJobId(null); handleTailorResume(job.id); }}
+                                        disabled={tailoringId === job.id}
+                                      >
+                                        {tailoringId === job.id ? "Tailoring..." : "Tailor resume"}
+                                      </button>
+                                      {job.application_link ? (
+                                        <a
+                                          className="job-menu-item"
+                                          role="menuitem"
+                                          href={job.application_link}
+                                          target="_blank"
+                                          rel="noreferrer"
+                                          onClick={() => setOpenMenuJobId(null)}
+                                        >
+                                          Open job <ExternalLink size={12} />
+                                        </a>
+                                      ) : (
+                                        <button type="button" className="job-menu-item" role="menuitem" disabled>
+                                          Open job
+                                        </button>
+                                      )}
+                                      <div className="job-menu-divider" />
+                                      <button
+                                        type="button"
+                                        className="job-menu-item danger"
+                                        role="menuitem"
+                                        onClick={() => { setOpenMenuJobId(null); handleDeleteJob(job.id); }}
+                                        disabled={deletingJobId === job.id}
+                                      >
+                                        {deletingJobId === job.id ? "Deleting..." : "Delete"}
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
                               </div>
                             </td>
                           </tr>
@@ -949,24 +1172,6 @@ export default function HistoryTab({
                                         {siteLabel(job.source)}
                                       </div>
                                     )}
-                                    {job.description && (
-                                      <div style={{ marginTop: "0.6rem" }}>
-                                        <button
-                                          type="button"
-                                          className="btn-secondary btn-sm"
-                                          onClick={() => {
-                                            setCopied(false);
-                                            setDescriptionModal({
-                                              title: job.title || "Job Description",
-                                              company: job.company || "",
-                                              description: job.description,
-                                            });
-                                          }}
-                                        >
-                                          View full description
-                                        </button>
-                                      </div>
-                                    )}
                                     {job.missing_keywords && (
                                       <div className="missing-keywords-box">
                                         <strong
@@ -1023,13 +1228,9 @@ export default function HistoryTab({
                                         )}
                                       </div>
                                     )}
-                                  </div>
 
-                                  <div className="history-detail-col">
-                                    {(job.contact_email ||
-                                      job.contact_phone ||
-                                      job.contact_website) && (
-                                      <div className="contact-card">
+                                    {(job.contact_email || job.contact_phone || job.contact_website) && (
+                                      <div className="contact-card" style={{ marginTop: "0.75rem" }}>
                                         <strong className="contact-card-title">
                                           Contact Information
                                         </strong>
@@ -1065,7 +1266,7 @@ export default function HistoryTab({
                                       !job.contact_phone &&
                                       !job.contact_website &&
                                       job.contact_info && (
-                                        <div className="contact-card">
+                                        <div className="contact-card" style={{ marginTop: "0.75rem" }}>
                                           <strong className="contact-card-title">
                                             Contact Information
                                           </strong>
@@ -1075,30 +1276,69 @@ export default function HistoryTab({
                                         </div>
                                       )}
 
+                                    <div className="contact-card" style={{ marginTop: "0.75rem" }}>
+                                      <div style={{ display: "flex", justifyContent: "space-between", gap: "0.5rem", alignItems: "center", marginBottom: "0.5rem" }}>
+                                        <strong className="contact-card-title" style={{ margin: 0 }}>
+                                          LinkedIn contacts (for connection)
+                                        </strong>
+                                        <button
+                                          type="button"
+                                          className="btn-secondary btn-sm"
+                                          onClick={() => handleFindLinkedInProfiles(job)}
+                                          disabled={linkedinLoadingId === job.id || !job.company}
+                                        >
+                                          {linkedinLoadingId === job.id ? "Searching..." : (linkedinResults[job.id]?.profiles?.length ? "View contacts" : "Find profiles")}
+                                        </button>
+                                      </div>
+                                      <div style={{ fontSize: "0.8rem", color: "var(--foreground-muted)" }}>
+                                        {linkedinResults[job.id]?.profiles?.length
+                                          ? `${linkedinResults[job.id].profiles.length} profiles found for ${linkedinResults[job.id].company || job.company}. Open to copy a ready connection message.`
+                                          : <>Find HR, recruiter, hiring manager, team lead, or CTO profiles for <strong>{job.company || "this company"}</strong>.</>}
+                                      </div>
+                                    </div>
+
+                                    <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", marginTop: "0.75rem" }}>
+                                      {job.description && (
+                                        <button
+                                          type="button"
+                                          className="btn-secondary btn-sm"
+                                          onClick={() => {
+                                            setCopied(false);
+                                            setDescriptionModal({
+                                              title: job.title || "Job Description",
+                                              company: job.company || "",
+                                              description: job.description,
+                                            });
+                                          }}
+                                        >
+                                          View full description
+                                        </button>
+                                      )}
+                                      <button
+                                        type="button"
+                                        className="btn-secondary btn-sm"
+                                        onClick={() => handleDraftEmail(job.id)}
+                                        disabled={draftingId === job.id}
+                                      >
+                                        {draftingId === job.id && (
+                                          <span className="spinner on-dark" />
+                                        )}
+                                        {draftingId === job.id
+                                          ? "Drafting..."
+                                          : drafts[job.id]
+                                            ? "Redraft Email"
+                                            : "Draft Email"}
+                                      </button>
+                                    </div>
+
                                     {drafts[job.id] && (
-                                      <div className="draft-card">
+                                      <div className="draft-card" style={{ marginTop: "0.75rem" }}>
                                         <strong className="draft-card-title">
                                           Drafted Email
                                         </strong>
                                         {drafts[job.id]}
                                       </div>
                                     )}
-
-                                    <button
-                                      type="button"
-                                      className="btn-secondary btn-sm"
-                                      onClick={() => handleDraftEmail(job.id)}
-                                      disabled={draftingId === job.id}
-                                    >
-                                      {draftingId === job.id && (
-                                        <span className="spinner on-dark" />
-                                      )}
-                                      {draftingId === job.id
-                                        ? "Drafting..."
-                                        : drafts[job.id]
-                                          ? "Redraft Email"
-                                          : "Draft Email"}
-                                    </button>
                                   </div>
                                 </div>
                               </td>
@@ -1234,6 +1474,58 @@ export default function HistoryTab({
           </div>
         </div>
       )}
+
+      {linkedinModalJobId != null && (() => {
+        const job = savedJobs.find((j) => j.id === linkedinModalJobId);
+        const result = linkedinResults[linkedinModalJobId];
+        const profiles = result?.profiles || [];
+        return (
+          <div role="dialog" aria-modal="true" aria-label="LinkedIn contacts" onClick={() => setLinkedinModalJobId(null)} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.55)", display: "flex", alignItems: "center", justifyContent: "center", padding: "1rem", zIndex: 1000 }}>
+            <div onClick={(e) => e.stopPropagation()} style={{ width: "min(920px, 100%)", maxHeight: "85vh", overflow: "hidden", background: "var(--surface, #111318)", border: "1px solid var(--border, #2a2f3a)", borderRadius: "var(--radius-lg, 12px)", boxShadow: "0 20px 60px rgba(0,0,0,0.45)", display: "flex", flexDirection: "column" }}>
+              <div style={{ padding: "1rem 1.25rem", borderBottom: "1px solid var(--border, #2a2f3a)", display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "1rem" }}>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: "1.05rem", color: "var(--foreground)" }}>LinkedIn contacts</h3>
+                  <p style={{ margin: "0.25rem 0 0", color: "var(--foreground-muted)", fontSize: "0.85rem" }}>{(result?.company || job?.company || "Company")} {job?.title ? `• ${job.title}` : ""} • HR / recruiter / hiring manager / team lead / CTO</p>
+                </div>
+                <div style={{ display: "flex", gap: "0.5rem", flexShrink: 0 }}>
+                  <button type="button" className="btn-secondary btn-sm" onClick={() => job && fetchLinkedInProfiles(job, true)} disabled={linkedinLoadingId === linkedinModalJobId || !job}>{linkedinLoadingId === linkedinModalJobId ? "Searching..." : "Refresh"}</button>
+                  <button type="button" className="btn-ghost btn-sm" onClick={() => setLinkedinModalJobId(null)}>Close</button>
+                </div>
+              </div>
+              <div style={{ padding: "1rem 1.25rem", overflow: "auto", display: "flex", flexDirection: "column", gap: "0.85rem" }}>
+                {linkedinLoadingId === linkedinModalJobId && <div style={{ color: "var(--foreground-muted)" }}>Searching LinkedIn profiles...</div>}
+                {!linkedinLoadingId && result?.error && <div style={{ color: "var(--danger, #f87171)", fontSize: "0.9rem" }}>{result.error}</div>}
+                {!linkedinLoadingId && !result?.error && profiles.length === 0 && <div style={{ color: "var(--foreground-muted)" }}>No profiles found yet. Try Refresh.</div>}
+                {profiles.map((p, idx) => {
+                  const draft = buildConnectionDraft(job, p);
+                  const key = `${linkedinModalJobId}-${idx}`;
+                  const copiedMsg = copiedMsgKey === key;
+                  return (
+                    <div key={key} style={{ border: "1px solid var(--border)", borderRadius: 10, padding: "0.9rem", background: "rgba(255,255,255,0.02)" }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", gap: "0.75rem", alignItems: "flex-start", flexWrap: "wrap" }}>
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontWeight: 600, color: "var(--foreground)" }}>{p.name || "LinkedIn profile"}</div>
+                          <div style={{ fontSize: "0.78rem", color: "var(--foreground-muted)", marginTop: 3 }}>{(p.role_hint || "Relevant role") + (p.company ? ` • ${p.company}` : "")}{p.is_search_link ? " • search link" : ""}</div>
+                          {p.snippet && <div style={{ fontSize: "0.76rem", color: "var(--foreground-muted)", marginTop: 6, lineHeight: 1.4 }}>{p.snippet}</div>}
+                        </div>
+                        <a className="btn-secondary btn-sm" href={p.profile_url} target="_blank" rel="noreferrer" style={{ flexShrink: 0 }}>{p.is_search_link ? "Open search" : "Open profile"} <ExternalLink size={12} /></a>
+                      </div>
+                      <div style={{ marginTop: "0.75rem" }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", gap: "0.5rem", alignItems: "center", marginBottom: 6 }}>
+                          <span style={{ fontSize: "0.74rem", color: "var(--foreground-muted)", fontWeight: 600 }}>Connection message draft</span>
+                          <button type="button" className="btn-ghost btn-sm" onClick={() => handleCopyConnectionDraft(key, draft)}>{copiedMsg ? "Copied!" : "Copy message"}</button>
+                        </div>
+                        <textarea className="input" readOnly value={draft} rows={3} style={{ width: "100%", resize: "vertical", fontSize: "0.8rem", lineHeight: 1.45 }} />
+                      </div>
+                    </div>
+                  );
+                })}
+                <div style={{ fontSize: "0.74rem", color: "var(--foreground-muted)" }}>Tip: personalize the first line before sending. Prioritize recruiter/HR for process, hiring manager/team lead/CTO for role fit.</div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

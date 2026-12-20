@@ -460,16 +460,21 @@ class PureScraper:
         # Clean common site suffixes first.
         title_clean = re.sub(r"\s*[-|]\s*Naukri\.com\s*$", "", title_clean, flags=re.IGNORECASE).strip()
         title_clean = re.sub(r"\s*[-|]\s*Naukri\s*$", "", title_clean, flags=re.IGNORECASE).strip()
-        for sep in [" at ", " - ", " | ", " with ", " @ "]:
+        for sep in [" at ", " @ ", " | ", " - ", " with "]:
             if sep in title_clean:
                 parts = title_clean.split(sep, 1)
                 candidate_title = parts[0].strip()
                 candidate_company = parts[1].strip()
                 # avoid stripping location-like trailing chunks too aggressively
-                if candidate_title:
-                    title_clean = candidate_title
-                    company = candidate_company
+                if candidate_title and len(candidate_title) >= 3:
+                    # If right side looks like a location fragment, don't treat as company.
+                    if sep == " - " and self._looks_like_location(candidate_company):
+                        title_clean = candidate_title
+                    else:
+                        title_clean = candidate_title
+                        company = candidate_company
                 break
+        company = self._clean_company_name(company)
 
         location = ""
         if self.location:
@@ -483,6 +488,20 @@ class PureScraper:
             )
             if loc_match:
                 location = loc_match.group(1).capitalize()
+
+        # Company extraction fallbacks (important for DDG/Naukri snippet results)
+        if not company:
+            m = re.search(r"\b(?:at|with)\s+([A-Z][A-Za-z0-9&.,' -]{2,60}?)(?:\s+in\s+|\s+is\s+|\.|,|\||$)", snippet)
+            if m:
+                company = m.group(1).strip()
+        if not company:
+            m = re.search(r"\b([A-Z][A-Za-z0-9&.,' -]{2,60}?)(?:\s+is hiring|\s+hiring|\s+careers)\b", snippet, re.IGNORECASE)
+            if m:
+                company = m.group(1).strip()
+        if not company and "naukri.com" in (url or "").lower():
+            # Naukri titles sometimes include company after role in slug-like pages; avoid fake company.
+            company = ""
+        company = self._clean_company_name(company)
 
         job_type = "remote"
         if not self.remote_only:
@@ -752,6 +771,79 @@ class PureScraper:
         el = parent.select_one(selector)
         return el.get_text(strip=True) if el else ""
 
+    def _looks_like_location(self, text: str) -> bool:
+        t = (text or "").strip().lower()
+        if not t or len(t) > 60:
+            return False
+        if re.search(r"\b(remote|hybrid|onsite|on-site|work from home|wfh|anywhere|worldwide|india|usa|united states|uk|canada|europe|australia|singapore|germany|netherlands|dubai|bangalore|bengaluru|mumbai|delhi|pune|hyderabad|chennai|noida|gurgaon|gurugram)\b", t):
+            return True
+        # "City, State" / "City - Country" style fragments
+        if re.search(r"^[A-Za-z .]+,\s*[A-Za-z .]+$", t) and len(t.split()) <= 5:
+            return True
+        return False
+
+    def _clean_company_name(self, name: str) -> str:
+        c = re.sub(r"\s+", " ", (name or "")).strip(" -|,")
+        if not c:
+            return ""
+        low = c.lower()
+        # Remove common junk suffixes from scraped titles/snippets.
+        c = re.sub(r"\s*\([^)]*\)\s*$", "", c).strip()
+        c = re.sub(r"\s*[-|]\s*(careers|jobs|hiring|apply now).*$", "", c, flags=re.IGNORECASE).strip()
+        junk_exact = {
+            "hiring", "careers", "job", "jobs", "remote", "hybrid", "onsite", "on-site",
+            "work from home", "wfh", "anywhere", "full time", "part time", "contract",
+        }
+        if low in junk_exact or self._looks_like_location(c):
+            return ""
+        # Too-short or mostly non-alpha names are usually parsing artifacts.
+        letters = re.sub(r"[^A-Za-z]", "", c)
+        if len(letters) < 2:
+            return ""
+        if len(c) > 80:
+            c = c[:80].rsplit(" ", 1)[0].strip()
+        return c
+
+    def _company_from_url(self, url: str) -> str:
+        try:
+            host = re.sub(r"^www\.", "", (re.findall(r"https?://([^/]+)", url or "", re.I)[:1] or [""])[0].lower())
+        except Exception:
+            host = ""
+        if not host:
+            return ""
+        host_map = {
+            "boards.greenhouse.io": None,
+            "jobs.lever.co": None,
+            "apply.workable.com": None,
+            "wellfound.com": "Wellfound",
+            "remoteok.com": "RemoteOK",
+            "remotive.com": "Remotive",
+            "weworkremotely.com": "We Work Remotely",
+            "naukri.com": "Naukri",
+            "linkedin.com": "LinkedIn",
+        }
+        if host in host_map:
+            mapped = host_map[host]
+            if mapped:
+                return mapped
+            # For ATS hosts, try to pull company slug from path.
+            m = re.search(r"https?://[^/]+/([^/?#]+)", url or "", re.I)
+            if m:
+                slug = m.group(1).replace("-", " ").replace("_", " ").strip()
+                slug = re.sub(r"\b(jobs|careers|company)\b", "", slug, flags=re.I).strip()
+                if slug and len(slug) >= 2:
+                    return " ".join(w.capitalize() for w in slug.split()[:4])
+            return ""
+        # Generic domain -> brand-ish name
+        parts = [p for p in host.split(".") if p and p not in {"com","org","net","io","co","in","ai","app","dev","jobs","careers"}]
+        if not parts:
+            return ""
+        brand = parts[-2] if len(parts) >= 2 else parts[0]
+        brand = brand.replace("-", " ").replace("_", " ").strip()
+        if not brand or len(brand) < 2:
+            return ""
+        return " ".join(w.capitalize() for w in brand.split()[:3])
+
     def _is_naukri_job_page(self, url: str) -> bool:
         u = (url or "").lower()
         return "naukri.com/job-listings-" in u or "naukri.com/job-listings/" in u
@@ -927,13 +1019,21 @@ class PureScraper:
             normalized["contact_phone"] = contacts["contact_phone"]
 
     def _normalize_job(self, raw: dict, platform: str) -> dict:
+        def _final(job: dict) -> dict:
+            c = self._clean_company_name(job.get("company") or "")
+            if not c:
+                c = self._company_from_url(job.get("url") or "")
+            job["company"] = c
+            job["title"] = re.sub(r"\s+", " ", str(job.get("title") or "")).strip(" -|")
+            return job
+
         method_map = {"remoteok": "api", "remotive": "api", "arbeitnow": "api",
                        "jobicy": "api", "weworkremotely": "rss", "himalayas": "api",
                        "eurojobs": "html", "stepstone": "html", "jobstreet": "html",
                        "wellfound": "html", "themuse": "api", "duckduckgo": "search", "naukri": "search"}
 
         if platform == "remoteok":
-            return {
+            return _final({
                 "title": raw.get("position", raw.get("title", "")),
                 "company": raw.get("company", ""),
                 "location": raw.get("location") or "Remote",
@@ -945,10 +1045,10 @@ class PureScraper:
                 "platform": platform,
                 "source_type": method_map.get(platform, "api"),
                 "scraped_at": datetime.now(timezone.utc).isoformat(),
-            }
+            })
         elif platform == "remotive":
             loc = raw.get("candidate_required_location", "")
-            return {
+            return _final({
                 "title": raw.get("title", ""),
                 "company": raw.get("company_name", ""),
                 "location": loc or "Remote",
@@ -960,10 +1060,10 @@ class PureScraper:
                 "platform": platform,
                 "source_type": method_map.get(platform, "api"),
                 "scraped_at": datetime.now(timezone.utc).isoformat(),
-            }
+            })
         elif platform == "arbeitnow":
             loc = raw.get("location", "")
-            return {
+            return _final({
                 "title": raw.get("title", ""),
                 "company": raw.get("company_name", ""),
                 "location": loc,
@@ -975,9 +1075,9 @@ class PureScraper:
                 "platform": platform,
                 "source_type": method_map.get(platform, "api"),
                 "scraped_at": datetime.now(timezone.utc).isoformat(),
-            }
+            })
         elif platform == "jobicy":
-            return {
+            return _final({
                 "title": raw.get("jobTitle", raw.get("title", "")),
                 "company": raw.get("companyName", raw.get("company", "")),
                 "location": raw.get("jobGeo", raw.get("location", "")),
@@ -989,9 +1089,9 @@ class PureScraper:
                 "platform": platform,
                 "source_type": method_map.get(platform, "api"),
                 "scraped_at": datetime.now(timezone.utc).isoformat(),
-            }
+            })
         elif platform == "himalayas":
-            return {
+            return _final({
                 "title": raw.get("title", ""),
                 "company": raw.get("companyName", ""),
                 "location": raw.get("location", ""),
@@ -1003,13 +1103,13 @@ class PureScraper:
                 "platform": platform,
                 "source_type": method_map.get(platform, "api"),
                 "scraped_at": datetime.now(timezone.utc).isoformat(),
-            }
+            })
         elif platform == "themuse":
             locs = raw.get("locations", [])
             location = locs[0].get("name", "") if locs else ""
             company = raw.get("company", {})
             refs = raw.get("refs", {})
-            return {
+            return _final({
                 "title": raw.get("name", ""),
                 "company": company.get("name", "") if isinstance(company, dict) else company,
                 "location": location,
@@ -1021,9 +1121,9 @@ class PureScraper:
                 "platform": platform,
                 "source_type": method_map.get(platform, "api"),
                 "scraped_at": datetime.now(timezone.utc).isoformat(),
-            }
+            })
         elif platform == "duckduckgo":
-            return {
+            return _final({
                 "title": raw.get("title", ""),
                 "company": raw.get("company", ""),
                 "location": raw.get("location", ""),
@@ -1035,9 +1135,9 @@ class PureScraper:
                 "platform": platform,
                 "source_type": "search",
                 "scraped_at": datetime.now(timezone.utc).isoformat(),
-            }
+            })
         else:
-            return {
+            return _final({
                 "title": raw.get("title", ""),
                 "company": raw.get("company", ""),
                 "location": raw.get("location", ""),
@@ -1049,7 +1149,7 @@ class PureScraper:
                 "platform": platform,
                 "source_type": method_map.get(platform, "api"),
                 "scraped_at": datetime.now(timezone.utc).isoformat(),
-            }
+            })
 
     def _infer_job_type(self, raw: dict) -> str:
         text = str(raw.get("location", "")) + " " + str(raw.get("title", "")) + str(raw.get("job_type", ""))

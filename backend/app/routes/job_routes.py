@@ -6,9 +6,8 @@ from sqlalchemy.orm import Session
 
 from app.controllers import job_controller
 from app.core.database import get_db
-from app.schemas.job import EmailDraftResponse, JobResponse, JobTrackingUpdate, SaveJobsRequest
+from app.schemas.job import DeleteSessionRequest, EmailDraftResponse, JobBase, JobResponse, JobTrackingUpdate, RenameSessionRequest, SaveJobsRequest
 from app.schemas.scraper import ScrapeRequest
-from app.schemas.job import JobBase
 
 router = APIRouter()
 
@@ -38,9 +37,29 @@ def update_job_tracking(job_id: int, request: JobTrackingUpdate, db: Session = D
     return job_controller.update_job_tracking(job_id, request, db)
 
 
+@router.delete("/api/jobs/{job_id}")
+def delete_job(job_id: int, db: Session = Depends(get_db)):
+    return job_controller.delete_job(job_id, db)
+
+
+@router.post("/api/jobs/sessions/rename")
+def rename_session(request: RenameSessionRequest, db: Session = Depends(get_db)):
+    return job_controller.rename_session(request.old_name, request.new_name, db)
+
+
+@router.post("/api/jobs/sessions/delete")
+def delete_session(request: DeleteSessionRequest, db: Session = Depends(get_db)):
+    return job_controller.delete_session(request.session_name, db)
+
+
 @router.post("/api/jobs/{job_id}/draft-email", response_model=EmailDraftResponse)
 def draft_email(job_id: int, db: Session = Depends(get_db)):
     return job_controller.draft_email(job_id, db)
+
+
+@router.post("/api/jobs/{job_id}/linkedin-profiles")
+def linkedin_profiles(job_id: int, db: Session = Depends(get_db)):
+    return job_controller.search_company_linkedin_profiles(job_id, db)
 
 
 @router.post("/api/jobs/{job_id}/tailor-resume")

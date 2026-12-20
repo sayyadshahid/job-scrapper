@@ -781,10 +781,17 @@ def scrape_jobs(req: schemas.ScrapeRequest):
             logger.info(f"[{target_site}] Reached {len(accumulated_jobs)} matching jobs (>= 10). Stopping pagination.")
             break
 
-    # Keep full descriptions (UI can truncate for display)
+    # Keep full descriptions (UI can truncate for display) and clean company names.
     for job in accumulated_jobs:
         if job.get('description'):
             job['description'] = str(job.get('description') or "")[:12000]
+        comp = str(job.get('company') or '').strip()
+        if comp:
+            comp = re.sub(r'\s+', ' ', comp).strip(' -|,')
+            comp = re.sub(r'\s*\([^)]*\)\s*$', '', comp).strip()
+            if comp.lower() in {'hiring', 'careers', 'jobs', 'job'}:
+                comp = ''
+            job['company'] = comp
 
     enrich_job_descriptions(accumulated_jobs)
     return accumulated_jobs

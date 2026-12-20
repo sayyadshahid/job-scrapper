@@ -11,6 +11,7 @@ from app.schemas.job import JobTrackingUpdate, SaveJobsRequest
 from app.schemas.scraper import ScrapeRequest
 from app.services import llm, scraper
 from app.services.latex import compile_latex_to_pdf, safe_filename
+from app.services.linkedin_profiles import search_linkedin_profiles
 from app.core.utils import sanitize_text
 
 
@@ -42,6 +43,47 @@ def list_jobs(db: Session, status: str | None = None) -> list[Job]:
     if status:
         query = query.filter(Job.status == status)
     return query.order_by(Job.created_at.desc()).all()
+
+
+def delete_job(job_id: int, db: Session) -> dict:
+    job = db.query(Job).filter(Job.id == job_id).first()
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    db.delete(job)
+    db.commit()
+    return {"deleted": True, "id": job_id}
+
+
+def delete_session(session_name: str, db: Session) -> dict:
+    name = (session_name or "").strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Session name is required")
+    q = db.query(Job).filter(Job.session_name == name)
+    count = q.count()
+    if count == 0:
+        raise HTTPException(status_code=404, detail="Session not found")
+    q.delete(synchronize_session=False)
+    db.commit()
+    return {"deleted": True, "session_name": name, "count": count}
+
+
+def rename_session(old_name: str, new_name: str, db: Session) -> dict:
+    old = (old_name or "").strip()
+    new = sanitize_text(new_name or "").strip()
+    if not old:
+        raise HTTPException(status_code=400, detail="Session name is required")
+    if not new:
+        raise HTTPException(status_code=400, detail="New session name is required")
+    if old == new:
+        return {"renamed": True, "old_name": old, "new_name": new, "count": 0}
+    exists = db.query(Job).filter(Job.session_name == old).first()
+    if not exists:
+        raise HTTPException(status_code=404, detail="Session not found")
+    q = db.query(Job).filter(Job.session_name == old)
+    count = q.count()
+    q.update({Job.session_name: new}, synchronize_session=False)
+    db.commit()
+    return {"renamed": True, "old_name": old, "new_name": new, "count": count}
 
 
 def save_jobs(request: SaveJobsRequest, db: Session) -> list[Job]:
@@ -128,6 +170,32 @@ def draft_email(job_id: int, db: Session) -> dict:
 
     draft = llm.generate_cold_email(job.description or "", resume_text, job.contact_info or "")
     return {"email_draft": draft}
+
+
+def search_company_linkedin_profiles(job_id: int, db: Session) -> dict:
+    job = db.query(Job).filter(Job.id == job_id).first()
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    company = sanitize_text(job.company or "").strip()
+    if not company:
+        raise HTTPException(status_code=400, detail="This saved job has no company name to search.")
+
+    # Use role as context only (helps relevance), but company is the anchor.
+    role = sanitize_text(job.title or "").strip()
+    location = sanitize_text(job.location or "").strip()
+    try:
+        profiles = search_linkedin_profiles(company=company, role=role, location=location, limit=5)
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"LinkedIn profile search failed: {e}")
+
+    return {
+        "job_id": job.id,
+        "company": company,
+        "role": role,
+        "location": location,
+        "profiles": profiles,
+    }
 
 
 def tailor_resume(job_id: int, db: Session) -> tuple[bytes, str, dict[str, str]]:
